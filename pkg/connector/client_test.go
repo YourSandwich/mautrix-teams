@@ -553,7 +553,8 @@ func TestLoginFlowsAndTenantStepKeepTheirText(t *testing.T) {
 	for _, flow := range (&TeamsConnector{}).GetLoginFlows() {
 		got = append(got, flow.Name.String())
 	}
-	if want := []string{"Work or school account", "Work or school account (specific organisation)", "Personal Microsoft account"}; !slices.Equal(got, want) {
+	if want := []string{"Work or school account", "Work or school account (specific organisation)", "Personal Microsoft account",
+		"Work or school account (browser sign-in)", "Personal Microsoft account (browser sign-in)"}; !slices.Equal(got, want) {
 		t.Errorf("login flows %q, want %q", got, want)
 	}
 	step, err := (&TeamsDeviceCodeLogin{askForTenant: true}).Start(context.Background())
