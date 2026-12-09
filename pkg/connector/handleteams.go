@@ -943,6 +943,25 @@ func collapseConsecutiveSameUserSpans(body string, props []msteams.Mention) stri
 	}
 }
 
+// fetchAttachmentPreferOriginal fetches att.OriginalURL when it is set and
+// falls back to att.URL, so a pasted image arrives at full size where AMS keeps
+// it and as before where it does not.
+func (t *TeamsClient) fetchAttachmentPreferOriginal(
+	ctx context.Context,
+	att msteams.AMSAttachment,
+) ([]byte, string, error) {
+	log := zerolog.Ctx(ctx)
+	if att.OriginalURL != "" {
+		data, ctype, err := t.Client.FetchAttachment(ctx, att.OriginalURL)
+		if err == nil {
+			log.Debug().Int("size", len(data)).Msg("Fetched full-size view of inline Teams image")
+			return data, ctype, nil
+		}
+		log.Debug().Err(err).Msg("Full-size view of inline Teams image unavailable, using its src")
+	}
+	return t.Client.FetchAttachment(ctx, att.URL)
+}
+
 func (t *TeamsClient) convertAttachments(
 	ctx context.Context,
 	intent bridgev2.MatrixAPI,
@@ -955,7 +974,7 @@ func (t *TeamsClient) convertAttachments(
 	log := zerolog.Ctx(ctx)
 	out := make([]*bridgev2.ConvertedMessagePart, 0, len(atts))
 	for _, att := range atts {
-		data, ctype, err := t.Client.FetchAttachment(ctx, att.URL)
+		data, ctype, err := t.fetchAttachmentPreferOriginal(ctx, att)
 		if err != nil {
 			log.Warn().Err(err).Str("url", att.URL).Msg("Failed to fetch Teams attachment")
 			out = append(out, &bridgev2.ConvertedMessagePart{
