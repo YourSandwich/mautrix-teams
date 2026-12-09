@@ -18,6 +18,7 @@ package msteams
 import (
 	htmlpkg "html"
 	"io"
+	"net/url"
 	"regexp"
 	"strconv"
 	"strings"
@@ -34,13 +35,16 @@ func HTMLToMatrix(body string) (plain, htmlOut string) {
 }
 
 type AMSAttachment struct {
-	URL      string
-	AltText  string
-	IsImage  bool
-	IsVideo  bool
-	Width    int
-	Height   int
-	Duration time.Duration
+	URL string
+	// OriginalURL is tried before URL for images pasted into a message, whose src
+	// points at a reduced JPEG; empty for other attachments.
+	OriginalURL string
+	AltText     string
+	IsImage     bool
+	IsVideo     bool
+	Width       int
+	Height      int
+	Duration    time.Duration
 }
 
 var (
@@ -84,6 +88,30 @@ var (
 	codeBlockPara   = regexp.MustCompile(`(?is)<p\b[^>]*itemtype=["']http://schema\.skype\.com/CodeBlockEditor["'][^>]*>\s*(?:&nbsp;|&#160;|\s)*</p>`)
 )
 
+// originalImageURL points an AMS image URL at its imgpsh_fullsize view. For a
+// pasted image Teams puts the imgo view in src, a reduced JPEG, while
+// imgpsh_fullsize serves the image as uploaded, PNG included. It returns ""
+// when src is already that view or is not an AMS object URL.
+func originalImageURL(src string) string {
+	u, err := url.Parse(src)
+	if err != nil || u.Scheme != "https" || !hasAMSHostSuffix(u.Hostname()) {
+		return ""
+	}
+	i := strings.Index(u.Path, "/v1/objects/")
+	if i < 0 {
+		return ""
+	}
+	id, _, _ := strings.Cut(u.Path[i+len("/v1/objects/"):], "/")
+	if id == "" {
+		return ""
+	}
+	original := "https://" + u.Host + u.Path[:i] + "/v1/objects/" + id + "/views/imgpsh_fullsize"
+	if original == src {
+		return ""
+	}
+	return original
+}
+
 // ExtractAMSAttachments is regex-based because the Teams chat service
 // serialises these tags inconsistently and an HTML parser fights us on the
 // edge cases.
@@ -101,7 +129,7 @@ func ExtractAMSAttachments(body string) []AMSAttachment {
 		if alt == "" {
 			alt = "image"
 		}
-		out = append(out, AMSAttachment{URL: src, AltText: alt, IsImage: true})
+		out = append(out, AMSAttachment{URL: src, OriginalURL: originalImageURL(src), AltText: alt, IsImage: true})
 	}
 	for _, m := range stickerImgRegex.FindAllString(body, -1) {
 		src := firstSubmatch(attrSrcRegex, m)

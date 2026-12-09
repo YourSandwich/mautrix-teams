@@ -206,3 +206,33 @@ func TestStripCodeBlockPlaceholders(t *testing.T) {
 		t.Errorf("plain = %q", plain)
 	}
 }
+
+func TestOriginalImageURL(t *testing.T) {
+	const obj = "https://eu-api.asm.skype.com/v1/objects/0-weu-d1-abc"
+	for _, tc := range []struct{ src, want string }{
+		{obj + "/views/imgo", obj + "/views/imgpsh_fullsize"},
+		{obj + "/views/imgo?v=1", obj + "/views/imgpsh_fullsize"},
+		{obj, obj + "/views/imgpsh_fullsize"},
+		{obj + "/", obj + "/views/imgpsh_fullsize"},
+		{obj + "/views/imgpsh_fullsize", ""},
+		{"https://statics.teams.cdn.office.net/evergreen-assets/x.png", ""},
+		{"https://cdn.example/v1/objects/x/views/imgo", ""},
+		{"https://cdn.example/image?next=/v1/objects/0-x/views/imgo", ""},
+		{"http://eu-api.asm.skype.com/v1/objects/0-weu-d1-abc/views/imgo", ""},
+	} {
+		if got := originalImageURL(tc.src); got != tc.want {
+			t.Errorf("originalImageURL(%q) = %q, want %q", tc.src, got, tc.want)
+		}
+	}
+
+	foreign := `<p><img itemtype="http://schema.skype.com/AMSImage" src="https://cdn.example/image?next=/v1/objects/0-x/views/imgo"></p>`
+	if atts := ExtractAMSAttachments(foreign); len(atts) != 1 || atts[0].OriginalURL != "" {
+		t.Fatalf("non-AMS image attachment = %+v", atts)
+	}
+
+	body := `<p><img itemtype="http://schema.skype.com/AMSImage" src="` + obj + `/views/imgo" alt="pasted"></p>`
+	atts := ExtractAMSAttachments(body)
+	if len(atts) != 1 || atts[0].URL != obj+"/views/imgo" || atts[0].OriginalURL != obj+"/views/imgpsh_fullsize" {
+		t.Fatalf("inline image attachment = %+v", atts)
+	}
+}

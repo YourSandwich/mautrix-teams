@@ -661,6 +661,10 @@ func (c *Client) isAMSHost(u *url.URL) bool {
 	if u.Scheme != "https" {
 		return false
 	}
+	return hasAMSHostSuffix(host)
+}
+
+func hasAMSHostSuffix(host string) bool {
 	for _, suffix := range amsHostSuffixes {
 		if strings.HasSuffix(host, suffix) {
 			return true
