@@ -3111,14 +3111,18 @@ paths:
       operationId: inviteChatFileMembers
       summary: Give the other chat members read access to a chat file
       description: |
-        The web client sends exactly this body, with every other member's AAD object id and no
-        notification flags, plus `prefer: ReturnSpecificErrorCode,getDefaultLink`. The returned
-        permission id and link become `fileInfo.shareId` and `fileInfo.shareUrl` of the
-        `properties.files` entry posted with the message. The link is a
-        `https://<host>/:b:/g/personal/<user>/<token>?email=<recipient>` "specific people" link
-        (`link.scope: users`, `link.type: view`); the permission also lists `grantedToIdentitiesV2`
-        and a `shareId` of its own. Members without an `8:orgid:` id (personal accounts) are left
-        out by the bridge; how the web client shares with them is not captured.
+        The web client sends this body, with every other member's AAD object id and no
+        notification flags, plus `prefer: ReturnSpecificErrorCode,getDefaultLink`. Without that
+        header SharePoint answers 400 `invalidRequest` "RequireSignIn and SendInvitation cannot
+        both be false" (observed 2026-12-17), so the bridge sends the header and also
+        `requireSignIn: true, sendInvitation: false`. The returned permission id and link become
+        `fileInfo.shareId` and `fileInfo.shareUrl` of the `properties.files` entry posted with the
+        message. The link is a `https://<host>/:b:/g/personal/<user>/<token>?email=<recipient>`
+        "specific people" link (`link.scope: users`, `link.type: view`); the permission also lists
+        `grantedToIdentitiesV2` and a `shareId` of its own. On 2026-12-17 the permission carried
+        the link as `mainLink` (`audience: OnlyPeopleAdded`) instead of `link`; the bridge reads
+        either. Members without an `8:orgid:` id (personal accounts) are left out by the bridge;
+        how the web client shares with them is not captured.
       security:
         - sharePointBearer: []
       parameters:
@@ -3148,6 +3152,12 @@ paths:
                   items:
                     type: string
                     enum: [read]
+                requireSignIn:
+                  type: boolean
+                  description: Sent `true` by the bridge, not by the web client.
+                sendInvitation:
+                  type: boolean
+                  description: Sent `false` by the bridge, not by the web client.
       responses:
         '200':
           description: One permission covering all recipients, scope `users` ("specific people").
@@ -3168,11 +3178,17 @@ paths:
                           properties:
                             webUrl:
                               type: string
+                        mainLink:
+                          type: object
+                          properties:
+                            webUrl:
+                              type: string
         default:
           description: Any status >= 400 fails the Matrix message with up to 4 KiB of the body.
       x-bridge-usage: used
       x-evidence:
         - "pkg/msteams/chatfiles.go:UploadChatFile"
+        - "observed: invite answers of 2026-12-17"
   /_api/web/GetFolderByServerRelativeUrl(@v)/Files/addStub(@fn):
     servers:
       - &oneDriveSite

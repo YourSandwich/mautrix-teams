@@ -88,10 +88,15 @@ func (c *Client) UploadChatFile(ctx context.Context, threadID, name string, data
 	type recipient struct {
 		ObjectID string `json:"objectId"`
 	}
+	// Members sign in to open the file and hear of it from the message, not
+	// by mail. Without the Prefer header below SharePoint refuses both flags
+	// false, their default; send them anyway so the request stands on its own.
 	invite := struct {
-		Recipients []recipient `json:"recipients"`
-		Roles      []string    `json:"roles"`
-	}{Roles: []string{"read"}}
+		Recipients     []recipient `json:"recipients"`
+		Roles          []string    `json:"roles"`
+		RequireSignIn  bool        `json:"requireSignIn"`
+		SendInvitation bool        `json:"sendInvitation"`
+	}{Roles: []string{"read"}, RequireSignIn: true}
 	for _, oid := range recipients {
 		invite.Recipients = append(invite.Recipients, recipient{oid})
 	}
@@ -99,23 +104,33 @@ func (c *Client) UploadChatFile(ctx context.Context, threadID, name string, data
 	if err != nil {
 		return nil, err
 	}
+	type sharingLink struct {
+		WebURL string `json:"webUrl"`
+	}
 	var granted struct {
 		Value []struct {
-			ID   string `json:"id"`
-			Link struct {
-				WebURL string `json:"webUrl"`
-			} `json:"link"`
+			ID       string      `json:"id"`
+			Link     sharingLink `json:"link"`
+			MainLink sharingLink `json:"mainLink"`
 		} `json:"value"`
 	}
 	inviteURL := site + "/_api/v2.0/sites/root/items/" + file.UniqueID + "/driveItem/invite"
-	if err := c.bearerJSON(ctx, "POST", inviteURL, token, bytes.NewReader(body), "application/json", &granted); err != nil {
+	req, err := c.bearerRequest(ctx, "POST", inviteURL, token, bytes.NewReader(body), "application/json")
+	if err != nil {
+		return nil, err
+	}
+	// As the web client asks. SharePoint then accepts the invite without the
+	// flags and returns the sharing link for the file card.
+	req.Header.Set("Prefer", "ReturnSpecificErrorCode,getDefaultLink")
+	if err := c.doBearerJSON(req, &granted); err != nil {
 		return nil, fmt.Errorf("share: %w", err)
 	}
 	if len(granted.Value) == 0 {
 		return nil, errors.New("share: no permission granted")
 	}
-	file.ShareID = granted.Value[0].ID
-	file.ShareURL = granted.Value[0].Link.WebURL
+	perm := granted.Value[0]
+	file.ShareID = perm.ID
+	file.ShareURL = firstNonEmpty(perm.Link.WebURL, perm.MainLink.WebURL)
 	return file, nil
 }
 
@@ -167,15 +182,27 @@ func (c *Client) mySite(ctx context.Context) (string, error) {
 }
 
 func (c *Client) bearerJSON(ctx context.Context, method, endpoint, token string, body io.Reader, contentType string, out any) error {
-	req, err := http.NewRequestWithContext(ctx, method, endpoint, body)
+	req, err := c.bearerRequest(ctx, method, endpoint, token, body, contentType)
 	if err != nil {
 		return err
+	}
+	return c.doBearerJSON(req, out)
+}
+
+func (c *Client) bearerRequest(ctx context.Context, method, endpoint, token string, body io.Reader, contentType string) (*http.Request, error) {
+	req, err := http.NewRequestWithContext(ctx, method, endpoint, body)
+	if err != nil {
+		return nil, err
 	}
 	req.Header.Set("Authorization", "Bearer "+token)
 	req.Header.Set("Accept", "application/json")
 	if contentType != "" {
 		req.Header.Set("Content-Type", contentType)
 	}
+	return req, nil
+}
+
+func (c *Client) doBearerJSON(req *http.Request, out any) error {
 	resp, err := c.http.Do(req)
 	if err != nil {
 		return err
@@ -184,9 +211,9 @@ func (c *Client) bearerJSON(ctx context.Context, method, endpoint, token string,
 	if resp.StatusCode >= 400 {
 		data, _ := io.ReadAll(io.LimitReader(resp.Body, 4096))
 		if resp.StatusCode == http.StatusForbidden {
-			return fmt.Errorf("%w: %s %s: %s", ErrForbidden, method, req.URL.Path, data)
+			return fmt.Errorf("%w: %s %s: %s", ErrForbidden, req.Method, req.URL.Path, data)
 		}
-		return fmt.Errorf("%s %s: %d %s", method, req.URL.Path, resp.StatusCode, data)
+		return fmt.Errorf("%s %s: %d %s", req.Method, req.URL.Path, resp.StatusCode, data)
 	}
 	if out == nil {
 		return nil

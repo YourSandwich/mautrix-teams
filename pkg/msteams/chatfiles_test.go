@@ -54,8 +54,12 @@ func TestUploadChatFile(t *testing.T) {
 			uploaded, _ = io.ReadAll(r.Body)
 			fmt.Fprintf(w, `{"name":"a_b 1.zip","webUrl":"%s/Documents/a_b%%201.zip","sharepointIds":{"listItemUniqueId":"ca6e3870","siteId":"07e47470"}}`, site)
 		case r.Method == "POST" && r.URL.Path == "/personal/me_contoso_com/_api/v2.0/sites/root/items/ca6e3870/driveItem/invite":
+			if got := r.Header.Get("Prefer"); got != "ReturnSpecificErrorCode,getDefaultLink" {
+				t.Errorf("invite prefer = %q", got)
+			}
 			invite, _ = io.ReadAll(r.Body)
-			_, _ = w.Write([]byte(`{"value":[{"id":"870486d4","link":{"webUrl":"https://contoso-my.sharepoint.com/:u:/g/personal/me/IQC"}}]}`))
+			// SharePoint answered with mainLink, not link, on 2026-12-17.
+			_, _ = w.Write([]byte(`{"value":[{"id":"870486d4","roles":["read"],"mainLink":{"audience":"OnlyPeopleAdded","webUrl":"https://contoso-my.sharepoint.com/:u:/g/personal/me/IQC"}}]}`))
 		default:
 			t.Errorf("unexpected %s %s", r.Method, r.URL)
 			w.WriteHeader(http.StatusTeapot)
@@ -78,7 +82,7 @@ func TestUploadChatFile(t *testing.T) {
 	if string(uploaded) != "zip-bytes" {
 		t.Errorf("uploaded %q", uploaded)
 	}
-	if want := `{"recipients":[{"objectId":"` + peer + `"}],"roles":["read"]}`; string(invite) != want {
+	if want := `{"recipients":[{"objectId":"` + peer + `"}],"roles":["read"],"requireSignIn":true,"sendInvitation":false}`; string(invite) != want {
 		t.Errorf("invite body = %s", invite)
 	}
 	want := ChatFile{
