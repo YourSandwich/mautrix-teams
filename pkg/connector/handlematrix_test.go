@@ -112,6 +112,22 @@ func TestHandleMatrixMembership(t *testing.T) {
 	}
 }
 
+func TestChannelGroupID(t *testing.T) {
+	teams := []msteams.Team{
+		{ID: "19:a@thread.tacv2", GroupID: "group-a", Channels: []msteams.TeamChannel{{ID: "19:a@thread.tacv2"}}},
+		{ID: "19:b@thread.tacv2", GroupID: "group-b", Channels: []msteams.TeamChannel{{ID: "19:b@thread.tacv2"}, {ID: "19:b2@thread.tacv2"}}},
+	}
+	for channel, want := range map[string]string{
+		"19:a@thread.tacv2":  "group-a",
+		"19:b2@thread.tacv2": "group-b",
+		"19:c@thread.tacv2":  "",
+	} {
+		if got := channelGroupID(teams, channel); got != want {
+			t.Errorf("channelGroupID(%q) = %q, want %q", channel, got, want)
+		}
+	}
+}
+
 func TestTeamsArrivalTime(t *testing.T) {
 	if got := teamsArrivalTime("1790340165616"); !got.Equal(time.UnixMilli(1790340165616)) {
 		t.Errorf("got %v", got)

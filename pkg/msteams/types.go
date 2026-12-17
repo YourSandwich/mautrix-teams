@@ -77,6 +77,7 @@ type Team struct {
 	DisplayName string        `json:"displayName"`
 	Description string        `json:"description,omitempty"`
 	PictureETag string        `json:"pictureETag,omitempty"`
+	GroupID     string        `json:"groupId,omitempty"` // Microsoft 365 group, the team's Graph id
 	Channels    []TeamChannel `json:"channels,omitempty"`
 }
 

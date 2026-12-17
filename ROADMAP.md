@@ -55,7 +55,8 @@ Realtime events flow in both directions; the bridge sends and receives.
   shares fallback for files SharePoint refuses.
 - [x] Matrix files uploaded to the sender's OneDrive, shared with the chat and
   posted as Teams file cards, as the web client does.
-- [ ] Files sent from Matrix to channels (stored in the team's SharePoint site).
+- [x] Matrix files sent to channels, uploaded to the channel's folder of the
+  team's SharePoint site through Microsoft Graph and posted as file cards.
 
 Voice messages bridge both ways without transcoding; Teams renders Matrix audio
 as a downloadable attachment rather than an inline player.

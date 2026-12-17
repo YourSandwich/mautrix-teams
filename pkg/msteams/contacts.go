@@ -134,6 +134,9 @@ type rawTeam struct {
 	PictureETag string           `json:"pictureETag"`
 	IsArchived  bool             `json:"isArchived"`
 	Channels    []rawTeamChannel `json:"channels"`
+	SiteInfo    struct {
+		GroupID string `json:"groupId"`
+	} `json:"teamSiteInformation"`
 }
 
 type rawTeamChannel struct {
@@ -196,6 +199,7 @@ func (c *Client) ListTeams(ctx context.Context) ([]Team, error) {
 			DisplayName: t.DisplayName,
 			Description: t.Description,
 			PictureETag: t.PictureETag,
+			GroupID:     t.SiteInfo.GroupID,
 		}
 		for _, ch := range t.Channels {
 			if ch.IsArchived {

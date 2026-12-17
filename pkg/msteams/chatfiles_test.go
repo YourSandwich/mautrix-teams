@@ -99,6 +99,72 @@ func TestUploadChatFile(t *testing.T) {
 	}
 }
 
+func TestUploadChannelFile(t *testing.T) {
+	const group = "2c44f146-f6c8-430b-8370-36909b49a19b"
+	const channel = "19:abc123@thread.tacv2"
+	tokens := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		_, _ = w.Write([]byte(`{"access_token":"graph-token","expires_in":3600}`))
+	}))
+	t.Cleanup(tokens.Close)
+
+	var uploaded []byte
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if got := r.Header.Get("Authorization"); got != "Bearer graph-token" {
+			t.Errorf("%s %s auth = %q", r.Method, r.URL.Path, got)
+		}
+		switch {
+		case r.Method == "GET" && r.URL.Path == "/teams/"+group+"/channels/"+channel+"/filesFolder":
+			_, _ = w.Write([]byte(`{"id":"01FOLDER","name":"General","parentReference":{"driveId":"b!drive","driveType":"documentLibrary"},"webUrl":"https://contoso.sharepoint.com/sites/Team/Shared%20Documents/General"}`))
+		case r.Method == "PUT" && r.URL.Path == "/drives/b!drive/items/01FOLDER:/a_b.zip:/content":
+			if r.URL.Query().Get("@microsoft.graph.conflictBehavior") != "rename" {
+				t.Errorf("upload query = %q", r.URL.RawQuery)
+			}
+			uploaded, _ = io.ReadAll(r.Body)
+			_, _ = w.Write([]byte(`{"id":"01FILE","name":"a_b 1.zip"}`))
+		case r.Method == "GET" && r.URL.Path == "/drives/b!drive/items/01FILE":
+			if got := r.URL.Query().Get("$select"); got != "name,webUrl,sharepointIds" {
+				t.Errorf("item select = %q", got)
+			}
+			_, _ = w.Write([]byte(`{"name":"a_b 1.zip","webUrl":"https://contoso.sharepoint.com/sites/Team/Shared%20Documents/General/a_b%201.zip","sharepointIds":{"listItemUniqueId":"7399cf53","siteId":"a7cdddaa","siteUrl":"https://contoso.sharepoint.com/sites/Team"}}`))
+		default:
+			t.Errorf("unexpected %s %s", r.Method, r.URL)
+			w.WriteHeader(http.StatusTeapot)
+		}
+	}))
+	t.Cleanup(srv.Close)
+
+	c, err := NewClient(ClientConfig{UserMRI: "8:orgid:me", TenantID: "tenant", RefreshToken: "rt", Logger: zerolog.Nop()})
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = c.Close() })
+	c.tokenEndpointForTest = tokens.URL
+	c.graphURLForTest = srv.URL
+
+	file, err := c.UploadChannelFile(context.Background(), group, channel, "a:b.zip", []byte("zip-bytes"))
+	if err != nil {
+		t.Fatalf("UploadChannelFile: %v", err)
+	}
+	if string(uploaded) != "zip-bytes" {
+		t.Errorf("uploaded %q", uploaded)
+	}
+	want := ChatFile{
+		Name:      "a_b 1.zip",
+		WebURL:    "https://contoso.sharepoint.com/sites/Team/Shared%20Documents/General/a_b%201.zip",
+		SiteURL:   "https://contoso.sharepoint.com/sites/Team",
+		SiteID:    "a7cdddaa",
+		UniqueID:  "7399cf53",
+		InChannel: true,
+	}
+	if *file != want {
+		t.Errorf("got  %+v\nwant %+v", *file, want)
+	}
+
+	if _, err := c.UploadChannelFile(context.Background(), "", channel, "a.zip", nil); err == nil {
+		t.Error("no error without a group id")
+	}
+}
+
 func TestBuildPropertiesWithFiles(t *testing.T) {
 	props, ok := buildProperties(SendOptions{
 		Mentions: []Mention{{UserID: "8:orgid:bob"}},
@@ -123,5 +189,19 @@ func TestBuildPropertiesWithFiles(t *testing.T) {
 	card := cards[0]
 	if card.FileName != "Report.PDF" || card.Type != "pdf" || card.FileInfo.ShareURL != "https://share" || card.SharepointIDs.ListItemUniqueID != "ca6e3870" {
 		t.Errorf("card = %+v", card)
+	}
+}
+
+func TestChannelFileCard(t *testing.T) {
+	var cards []map[string]any
+	if err := json.Unmarshal([]byte(fileCardsJSON([]ChatFile{{Name: "a.pdf", UniqueID: "7399cf53", SiteURL: "https://contoso.sharepoint.com/sites/Team", InChannel: true}})), &cards); err != nil || len(cards) != 1 {
+		t.Fatalf("cards = %v (%v)", cards, err)
+	}
+	card := cards[0]
+	info, _ := card["fileInfo"].(map[string]any)
+	chiclet, _ := card["fileChicletState"].(map[string]any)
+	if card["permissionScope"] != nil || info["shareUrl"] != nil || info["shareId"] != nil || chiclet["serviceName"] != "teams" ||
+		card["baseUrl"] != "https://contoso.sharepoint.com/sites/Team" {
+		t.Errorf("card = %v", card)
 	}
 }

@@ -30,7 +30,8 @@ import (
 
 const chatFilesFolder = "Microsoft Teams Chat Files"
 
-// ChatFile is a file in the sender's OneDrive, shared with a chat's members.
+// ChatFile is a file posted as a file card: in the sender's OneDrive, shared
+// with a chat's members, or in a channel's folder of its team's SharePoint site.
 type ChatFile struct {
 	Name     string
 	WebURL   string
@@ -39,6 +40,9 @@ type ChatFile struct {
 	UniqueID string
 	ShareURL string
 	ShareID  string
+	// InChannel is set for files in a channel's folder, which every channel
+	// member can open without a share of their own.
+	InChannel bool
 }
 
 // UploadChatFile stores a file in the user's OneDrive and grants the other
@@ -132,6 +136,63 @@ func (c *Client) UploadChatFile(ctx context.Context, threadID, name string, data
 	file.ShareID = perm.ID
 	file.ShareURL = firstNonEmpty(perm.Link.WebURL, perm.MainLink.WebURL)
 	return file, nil
+}
+
+// UploadChannelFile stores a file in a channel's folder of its team's
+// SharePoint site, as Teams does before posting a file card to a channel.
+// The channel's members can already read the folder, so nothing is shared.
+func (c *Client) UploadChannelFile(ctx context.Context, groupID, channelID, name string, data []byte) (*ChatFile, error) {
+	if groupID == "" {
+		return nil, errors.New("the channel's team has no group id")
+	}
+	token, err := c.scopedToken(ctx, &c.graphAuth, c.RefreshGraphToken)
+	if err != nil {
+		return nil, fmt.Errorf("graph token: %w", err)
+	}
+	graph := firstNonEmpty(c.graphURLForTest, graphBaseURL)
+	var folder struct {
+		ID              string `json:"id"`
+		ParentReference struct {
+			DriveID string `json:"driveId"`
+		} `json:"parentReference"`
+	}
+	folderURL := graph + "/teams/" + url.PathEscape(groupID) + "/channels/" + url.PathEscape(channelID) + "/filesFolder"
+	if err := c.bearerJSON(ctx, "GET", folderURL, token, nil, "", &folder); err != nil {
+		return nil, fmt.Errorf("find the channel's folder: %w", err)
+	}
+	if folder.ID == "" || folder.ParentReference.DriveID == "" {
+		return nil, errors.New("find the channel's folder: no folder or drive id")
+	}
+	items := graph + "/drives/" + url.PathEscape(folder.ParentReference.DriveID) + "/items/"
+	var uploaded struct {
+		ID string `json:"id"`
+	}
+	uploadURL := items + url.PathEscape(folder.ID) + ":/" + url.PathEscape(oneDriveName(name)) +
+		":/content?@microsoft.graph.conflictBehavior=rename"
+	if err := c.bearerJSON(ctx, "PUT", uploadURL, token, bytes.NewReader(data), "application/octet-stream", &uploaded); err != nil {
+		return nil, fmt.Errorf("upload: %w", err)
+	}
+	// Graph leaves sharepointIds out of the upload's answer unless selected.
+	var item struct {
+		Name          string `json:"name"`
+		WebURL        string `json:"webUrl"`
+		SharepointIDs struct {
+			ListItemUniqueID string `json:"listItemUniqueId"`
+			SiteID           string `json:"siteId"`
+			SiteURL          string `json:"siteUrl"`
+		} `json:"sharepointIds"`
+	}
+	if err := c.bearerJSON(ctx, "GET", items+url.PathEscape(uploaded.ID)+"?$select=name,webUrl,sharepointIds", token, nil, "", &item); err != nil {
+		return nil, fmt.Errorf("read the uploaded file: %w", err)
+	}
+	return &ChatFile{
+		Name:      item.Name,
+		WebURL:    item.WebURL,
+		SiteURL:   item.SharepointIDs.SiteURL,
+		SiteID:    item.SharepointIDs.SiteID,
+		UniqueID:  item.SharepointIDs.ListItemUniqueID,
+		InChannel: true,
+	}, nil
 }
 
 func (c *Client) chatMemberObjectIDs(ctx context.Context, threadID string) ([]string, error) {
@@ -237,6 +298,13 @@ func fileCardsJSON(files []ChatFile) string {
 	cards := make([]map[string]any, len(files))
 	for i, f := range files {
 		ext := strings.TrimPrefix(strings.ToLower(path.Ext(f.Name)), ".")
+		// Channel files keep the team's permissions; the web client posts them
+		// with service "teams" and neither a scope nor a share.
+		var scope, shareURL, shareID any = "SpecificPeople", f.ShareURL, f.ShareID
+		service := "p2p"
+		if f.InChannel {
+			scope, shareURL, shareID, service = nil, nil, nil, "teams"
+		}
 		cards[i] = map[string]any{
 			"@type":             "http://schema.skype.com/File",
 			"version":           2,
@@ -251,15 +319,15 @@ func fileCardsJSON(files []ChatFile) string {
 			"objectUrl":         f.WebURL,
 			"providerData":      "",
 			"botFileProperties": map[string]any{},
-			"permissionScope":   "SpecificPeople",
+			"permissionScope":   scope,
 			"fileInfo": map[string]any{
 				"fileUrl":           f.WebURL,
 				"siteUrl":           f.SiteURL,
 				"serverRelativeUrl": "",
-				"shareUrl":          f.ShareURL,
-				"shareId":           f.ShareID,
+				"shareUrl":          shareURL,
+				"shareId":           shareID,
 			},
-			"fileChicletState": map[string]any{"serviceName": "p2p", "state": "active"},
+			"fileChicletState": map[string]any{"serviceName": service, "state": "active"},
 			"filePreview":      map[string]any{"previewUrl": "", "previewHeight": 0, "previewWidth": 0},
 			"sharepointIds":    map[string]any{"listItemUniqueId": f.UniqueID, "siteId": f.SiteID},
 		}

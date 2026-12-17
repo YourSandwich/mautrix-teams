@@ -137,11 +137,9 @@ func teamsArrivalTime(messageID string) time.Time {
 	return time.Now()
 }
 
-var errChannelFiles = bridgev2.WrapErrorInStatus(errors.New("sending files to Teams channels isn't supported yet")).
-	WithIsCertain(true).WithErrorAsMessage().WithErrorReason(event.MessageStatusUnsupported)
-
 // matrixMediaToTeams uploads images, video and audio to AMS for inline HTML,
-// and other files to OneDrive as file cards.
+// and other files as file cards: to OneDrive for chats, and to the team's
+// SharePoint site for channels.
 func (t *TeamsClient) matrixMediaToTeams(ctx context.Context, msg *bridgev2.MatrixMessage) (string, []msteams.ChatFile, error) {
 	mxc := msg.Content.URL
 	if msg.Content.File != nil {
@@ -160,17 +158,14 @@ func (t *TeamsClient) matrixMediaToTeams(ctx context.Context, msg *bridgev2.Matr
 	}
 	threadID := teamsid.ParsePortalID(msg.Portal.ID)
 	inline := strings.HasPrefix(contentType, "image/") || strings.HasPrefix(contentType, "video/") || strings.HasPrefix(contentType, "audio/")
-	if !inline && isTeamsChannelThread(threadID) {
-		return "", nil, errChannelFiles
-	}
 	data, err := t.Main.br.Bot.DownloadMedia(ctx, mxc, msg.Content.File)
 	if err != nil {
 		return "", nil, fmt.Errorf("download matrix media: %w", err)
 	}
 	if !inline {
-		file, err := t.Client.UploadChatFile(ctx, threadID, name, data)
+		file, err := t.uploadFile(ctx, threadID, name, data)
 		if err != nil {
-			return "", nil, fmt.Errorf("upload to onedrive: %w", err)
+			return "", nil, err
 		}
 		return "", []msteams.ChatFile{*file}, nil
 	}
@@ -195,6 +190,41 @@ func (t *TeamsClient) matrixMediaToTeams(ctx context.Context, msg *bridgev2.Matr
 		return videoTagHTML(att.URL, name, msg.Content.Info), nil, nil
 	}
 	return fmt.Sprintf(`<a href="%s">Voice message</a>`, att.URL), nil, nil
+}
+
+func (t *TeamsClient) uploadFile(ctx context.Context, threadID, name string, data []byte) (*msteams.ChatFile, error) {
+	if !isTeamsChannelThread(threadID) {
+		file, err := t.Client.UploadChatFile(ctx, threadID, name, data)
+		if err != nil {
+			return nil, fmt.Errorf("upload to onedrive: %w", err)
+		}
+		return file, nil
+	}
+	teams, err := t.Client.ListTeams(ctx)
+	if err != nil {
+		return nil, fmt.Errorf("find the channel's team: %w", err)
+	}
+	groupID := channelGroupID(teams, threadID)
+	if groupID == "" {
+		return nil, errors.New("find the channel's team: not among the joined teams")
+	}
+	file, err := t.Client.UploadChannelFile(ctx, groupID, threadID, name, data)
+	if err != nil {
+		return nil, fmt.Errorf("upload to the channel's files: %w", err)
+	}
+	return file, nil
+}
+
+// channelGroupID returns the Microsoft 365 group id of the channel's team.
+func channelGroupID(teams []msteams.Team, channelID string) string {
+	for _, team := range teams {
+		for _, ch := range team.Channels {
+			if ch.ID == channelID {
+				return team.GroupID
+			}
+		}
+	}
+	return ""
 }
 
 // videoTagHTML emits the <video itemtype=".../AMSVideo"> element that Teams

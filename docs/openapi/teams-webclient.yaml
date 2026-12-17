@@ -113,7 +113,7 @@ info:
     | search | `https://outlook.office.com/search/.default offline_access` | substrate people search |
     | Loki | `394866fc-eedb-4f01-8536-3ff84b16be2a/.default offline_access` | person card |
     | SharePoint | `https://<sharepoint host>/.default offline_access` | `download.aspx`, chat-file upload and invite |
-    | Graph | `https://graph.microsoft.com/.default offline_access` | `GET /me?$select=mySite`, shares fallback, preferred presence reset, automatic replies (see the Graph spec) |
+    | Graph | `https://graph.microsoft.com/.default offline_access` | `GET /me?$select=mySite`, shares fallback, channel file upload (`filesFolder`, then `PUT` and `GET` on its drive), preferred presence reset, automatic replies (see the Graph spec) |
     | IC3 | `https://ic3.teams.office.com/.default offline_access` | call control |
     | presence | `https://presence.teams.microsoft.com/.default offline_access` | presence subscriptions, status and status note |
 
@@ -8133,7 +8133,11 @@ components:
             groupId:
               type: string
               format: uuid
-          x-bridge-usage: documented-only
+              description: The team's id in Microsoft Graph; the bridge finds a channel's files folder with it.
+            sharepointSiteUrl:
+              type: string
+              example: https://contoso.sharepoint.com/sites/Team
+              x-bridge-usage: documented-only
       x-evidence:
         - "pkg/msteams/contacts.go:rawTeam"
         - "teams-api@60cd5c1 resources/chatsvcagg/conversations/conversations-1.json"
@@ -11842,6 +11846,10 @@ components:
         `uploadChatFile` (or the chunked upload) and `inviteChatFileMembers`. The web client sent
         `permissionScope: null` and `sharepointIds {listId, listItemUniqueId, siteId, siteUrl, webId,
         driveId}` with nulls where it had no value; the bridge sends `permissionScope: SpecificPeople`.
+        A file posted to a channel lives in the channel's folder of the team's SharePoint site; its
+        card has the site as `baseUrl` and `fileInfo.siteUrl` (no trailing `/`), `permissionScope`,
+        `shareUrl` and `shareId` null, and `fileChicletState.serviceName: teams` (seen on a channel
+        message of 2026-11). The bridge builds that card for files it uploads to a channel.
       properties:
         '@type':
           type: string
