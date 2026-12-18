@@ -174,7 +174,7 @@ func TestN6MatrixMessagesKeepTheirGoldenTeamsForm(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			client := n6Client(t)
 			tc.content.MsgType = event.MsgText
-			body, contentType, mentions := client.matrixContentToTeams(tc.content)
+			body, contentType, mentions := client.matrixContentToTeams(context.Background(), tc.content)
 			var named []string
 			for _, m := range mentions {
 				named = append(named, m.UserID)

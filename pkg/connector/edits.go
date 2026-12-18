@@ -254,10 +254,10 @@ func (t *TeamsClient) editInTeams(ctx context.Context, msg *bridgev2.MatrixEdit)
 	var text string
 	switch newContent.MsgType {
 	case event.MsgImage, event.MsgFile, event.MsgVideo, event.MsgAudio:
-		text, opts.Mentions = t.captionToTeams(&newContent)
+		text, opts.Mentions = t.captionToTeams(ctx, &newContent)
 		opts.ContentType = "html"
 	default:
-		text, opts.ContentType, opts.Mentions = t.matrixContentToTeams(&newContent)
+		text, opts.ContentType, opts.Mentions = t.matrixContentToTeams(ctx, &newContent)
 	}
 	quote := ""
 	if rec.ReplyTo != "" {

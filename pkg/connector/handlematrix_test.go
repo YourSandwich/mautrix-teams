@@ -59,7 +59,7 @@ func TestCaptionToTeams(t *testing.T) {
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			got, _ := tc.captionToTeams(&tt.content)
+			got, _ := tc.captionToTeams(context.Background(), &tt.content)
 			if got != tt.want {
 				t.Errorf("got %q, want %q", got, tt.want)
 			}
