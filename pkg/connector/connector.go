@@ -77,29 +77,6 @@ func (tc *TeamsConnector) Init(bridge *bridgev2.Bridge) {
 	proc.AddHandler(CommandStatusMessage)
 	proc.AddHandler(CommandOutOfOffice)
 	proc.AddHandler(CommandMeetingNotices)
-	// Hide commands that don't apply to a personal puppeting bridge: relay
-	// mode, raw appservice debug pokes, and reset-network (Disconnect/Connect
-	// is automatic on token refresh anyway).
-	for _, name := range []string{
-		"set-relay", "unset-relay",
-		"debug-account-data", "debug-register-push", "debug-reset-network",
-	} {
-		proc.AddHandler(hiddenCommand(name))
-	}
-}
-
-// hiddenCommand replaces a default framework command with a no-op the help
-// command won't render; running it tells the user the feature isn't wired.
-func hiddenCommand(name string) commands.CommandHandler {
-	return &commands.FullHandler{
-		Name: name,
-		Func: func(ce *commands.Event) {
-			ce.Reply("`%s` is not supported by the Microsoft Teams bridge.", name)
-		},
-		// NetworkAPI checker returning false makes ShowInHelp return false,
-		// which is how we keep the command out of the printed help list.
-		NetworkAPI: func(bridgev2.NetworkAPI) bool { return false },
-	}
 }
 
 // loggedInClient returns the connected Teams client a command acts on, or
