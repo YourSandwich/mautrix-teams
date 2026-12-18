@@ -33,7 +33,7 @@ var m = mxmain.BridgeMain{
 	Name:        "mautrix-teams",
 	Description: "A Matrix-Microsoft Teams puppeting bridge",
 	URL:         "https://github.com/YourSandwich/mautrix-teams",
-	Version:     "34.0",
+	Version:     "34.1",
 	Connector:   c,
 }
 

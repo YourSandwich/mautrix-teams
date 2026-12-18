@@ -6,6 +6,8 @@ Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+## [34.1] - 2026-12-18
+
 ### Added
 
 - A sign-in through the browser (authorization code) beside the device-code
