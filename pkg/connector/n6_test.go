@@ -90,6 +90,7 @@ func TestN6ReceivedMessagesKeepTheirGoldenText(t *testing.T) {
 		{"links that are no web address", `<p><a href="javascript:alert(1)">click</a> <a href="file:///etc/passwd">f</a> <a href="mailto:a@example.com">mail</a></p>`, nil, nil, n6Text{"click f mail", "<p><a>click</a> <a>f</a> <a href=\"mailto:a@example.com\">mail</a></p>", ""}},
 		{"entities", "<p>&lt;tag&gt; &amp; &quot;q&quot;</p>", nil, nil, n6Text{"<tag> & \"q\"", "<p>&lt;tag&gt; &amp; &quot;q&quot;</p>", ""}},
 		{"a picture that is no emoji", `<p>see <img src="https://example.com/a.png" alt="pic"></p>`, nil, nil, n6Text{"see pic (https://example.com/a.png)", "<p>see <a href=\"https://example.com/a.png\">pic</a></p>", ""}},
+		{"an mxc picture that is no emoji", `<p>see <img src="mxc://example.com/pic" alt="pic"></p>`, nil, nil, n6Text{"see", "<p>see <img src=\"mxc://example.com/pic\" alt=\"pic\"></p>", ""}},
 		{"organisation emoji inline", "<p>thanks " + custom + " a lot</p>", nil, nil, n6Text{"thanks :thankyou: a lot", "<p>thanks <img data-mx-emoticon src=\"mxc://example.com/thankyou\" alt=\":thankyou:\" title=\":thankyou:\" height=\"32\"> a lot</p>", ""}},
 		{"organisation emoji alone", custom, nil, nil, n6Text{":thankyou:", "<img data-mx-emoticon src=\"mxc://example.com/thankyou\" alt=\":thankyou:\" title=\":thankyou:\" height=\"32\">", ""}},
 		{"organisation emoji with no picture", `<p><img itemtype="http://schema.skype.com/CustomEmoji" itemid="wave;bad id" alt="wave"></p>`, nil, nil, n6Text{":wave:", "<p>:wave:</p>", ""}},
