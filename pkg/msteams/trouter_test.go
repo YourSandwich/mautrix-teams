@@ -892,3 +892,51 @@ func TestLoggableBodyIsNeverLongerThanTheBody(t *testing.T) {
 		}
 	}
 }
+
+func TestTrouterWaitStartsOverAfterARegisteredSessionsRenewalFails(t *testing.T) {
+	up := []string{"1::", `6:::2+["pong"]`}
+	f := &fakeTeams{registers: []int{http.StatusOK, http.StatusOK, http.StatusOK}, holdOpen: true,
+		frames: [][]string{up, up, up}, registrarFails: []bool{true, true, false, true}, registrations: make(chan int, 8)}
+	c, conn, info, waits := fakeTeamsClient(t, f, 3)
+	c.resyncNeeded = make(chan struct{}, 8)
+	logged := new(syncBuffer)
+	c.log = zerolog.New(logged)
+	renewals := make(chan time.Time)
+	c.trouterTicks = func(d time.Duration) (<-chan time.Time, func()) {
+		if d == trouterPingInterval {
+			return nil, func() {}
+		}
+		return renewals, func() {}
+	}
+	c.wg.Add(1)
+	done := make(chan struct{})
+	go func() {
+		c.runTrouter(conn, info, "endpoint")
+		close(done)
+	}()
+	hang := beforeDeadline(t)
+	for registered := false; !registered; {
+		select {
+		case reg := <-f.registrations:
+			registered = reg == 2
+		case <-done:
+			t.Fatalf("the Trouter loop ended before the third session registered:\n%s", logged)
+		case <-hang:
+			t.Fatalf("no third registration before the test's deadline:\n%s", logged)
+		}
+	}
+	select {
+	case renewals <- time.Time{}:
+	case <-hang:
+		t.Fatalf("the renewal never asked for its tick:\n%s", logged)
+	}
+	select {
+	case <-done:
+	case <-hang:
+		t.Fatalf("the Trouter loop did not end at its third wait:\n%s", logged)
+	}
+	if want := []time.Duration{5 * time.Second, 10 * time.Second, 5 * time.Second}; !slices.Equal(*waits, want) {
+		t.Errorf("waits %v, want %v: two refusals at connect grow the wait, a renewal refused after a registered session starts it over",
+			*waits, want)
+	}
+}
