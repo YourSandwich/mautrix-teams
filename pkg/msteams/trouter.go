@@ -784,12 +784,9 @@ func (c *Client) shouldEmitRing(callID string) bool {
 	return true
 }
 
-// handleCallAgentFrame turns a raw Trouter callAgent frame into an
-// EventTypeCall so the connector can post a notice into the right portal.
-// Frame URL pattern: ".../callAgent/<callId>/<userMri>/conversation/<event>".
-// Body shape varies by event; we parse the few fields we need (state +
-// conversation id + initiator) and log their ids at debug, never the body:
-// it carries the subject, the join link and names.
+// handleCallAgentFrame turns a Trouter callAgent frame (".../callAgent/<callId>/<userMri>/conversation/<event>")
+// into an EventTypeCall for its portal. It logs only the ids, at debug: the body carries the subject, the join link
+// and names.
 func (c *Client) handleCallAgentFrame(reqURL string, body []byte) {
 	var env struct {
 		ConversationID  string `json:"conversationId"`
