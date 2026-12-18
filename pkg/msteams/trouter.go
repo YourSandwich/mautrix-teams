@@ -788,9 +788,9 @@ func (c *Client) shouldEmitRing(callID string) bool {
 // EventTypeCall so the connector can post a notice into the right portal.
 // Frame URL pattern: ".../callAgent/<callId>/<userMri>/conversation/<event>".
 // Body shape varies by event; we parse the few fields we need (state +
-// conversation id + initiator) and log the raw payload for diagnostics.
+// conversation id + initiator) and log their ids at debug, never the body:
+// it carries the subject, the join link and names.
 func (c *Client) handleCallAgentFrame(reqURL string, body []byte) {
-	c.log.Info().Str("url", reqURL).Bytes("body", body).Msg("Trouter callAgent frame")
 	var env struct {
 		ConversationID  string `json:"conversationId"`
 		ConversationURL string `json:"conversationUrl"`
@@ -806,6 +806,9 @@ func (c *Client) handleCallAgentFrame(reqURL string, body []byte) {
 		JoinURL string `json:"joinUrl"`
 	}
 	_ = json.Unmarshal(body, &env)
+	c.log.Debug().Str("url", reqURL).Str("call_id", env.CallID).Str("state", env.State).
+		Str("conversation", env.ConversationID).Str("initiator", env.Initiator.MRI).Str("caller", env.Caller.MRI).
+		Msg("Trouter callAgent frame")
 	threadID := env.ConversationID
 	if threadID == "" {
 		threadID = teamsThreadFromURL(env.ConversationURL)
