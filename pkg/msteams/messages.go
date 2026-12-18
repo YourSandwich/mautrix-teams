@@ -41,6 +41,8 @@ type SendOptions struct {
 	ClientMessageID string
 	DisplayName     string
 	Files           []ChatFile
+	// FilesJSON is a message's properties.files kept as Teams has it, sent in place of Files.
+	FilesJSON string
 	// Importance is "high" or "urgent" for a message marked important.
 	Importance string
 }
@@ -129,8 +131,11 @@ func buildProperties(opts SendOptions) any {
 	if mentions := mentionsJSON(opts.Mentions); mentions != "" {
 		props["mentions"] = mentions
 	}
-	if len(opts.Files) > 0 {
-		props["files"] = fileCardsJSON(opts.Files)
+	switch {
+	case opts.FilesJSON != "":
+		props["files"] = opts.FilesJSON
+	case len(opts.Files) > 0:
+		props["files"] = FileCardsJSON(opts.Files)
 	}
 	if opts.Importance != "" {
 		props["importance"] = opts.Importance

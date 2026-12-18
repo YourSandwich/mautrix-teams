@@ -51,6 +51,10 @@ func (t *TeamsClient) HandleMatrixMessage(ctx context.Context, msg *bridgev2.Mat
 	if !t.IsLoggedIn() {
 		return nil, bridgev2.ErrNotLoggedIn
 	}
+	return t.sendToTeams(ctx, msg)
+}
+
+func (t *TeamsClient) sendToTeams(ctx context.Context, msg *bridgev2.MatrixMessage) (*bridgev2.MatrixMessageResponse, error) {
 	threadID := teamsid.ParsePortalID(msg.Portal.ID)
 	if threadID == "" {
 		return nil, errors.New("invalid portal id")
@@ -58,7 +62,8 @@ func (t *TeamsClient) HandleMatrixMessage(ctx context.Context, msg *bridgev2.Mat
 	opts := msteams.SendOptions{
 		DisplayName: t.UserLogin.Metadata.(*UserLoginMetadata).DisplayName,
 	}
-	replyPrefix := ""
+	var replyTo string
+	var replyFrom networkid.UserID
 	if isTeamsChannelThread(threadID) && msg.ThreadRoot != nil {
 		// Channels: route the message into the Teams thread via the
 		// ";messageid=<root>" conversation-id suffix.
@@ -73,21 +78,27 @@ func (t *TeamsClient) HandleMatrixMessage(ctx context.Context, msg *bridgev2.Mat
 	if msg.ReplyTo != nil {
 		if _, replyMsg, ok := teamsid.ParseMessageID(msg.ReplyTo.ID); ok {
 			if msg.ThreadRoot == nil || msg.ReplyTo.ID != msg.ThreadRoot.ID {
-				replyPrefix = t.teamsReplyBlockquote(ctx, replyMsg, msg.ReplyTo.SenderID)
+				replyTo, replyFrom = replyMsg, msg.ReplyTo.SenderID
 			}
 		}
 	} else if msg.ThreadRoot != nil && !isTeamsChannelThread(threadID) {
 		// Non-channel thread with no explicit reply target: fall back to
 		// quoting the thread root so Teams users see the context.
 		if _, rootMsg, ok := teamsid.ParseMessageID(msg.ThreadRoot.ID); ok {
-			replyPrefix = t.teamsReplyBlockquote(ctx, rootMsg, msg.ThreadRoot.SenderID)
+			replyTo, replyFrom = rootMsg, msg.ThreadRoot.SenderID
 		}
 	}
+	replyPrefix := ""
+	if replyTo != "" {
+		replyPrefix = t.teamsReplyBlockquote(ctx, replyTo, replyFrom)
+	}
 
-	content := ""
+	content, media := "", ""
+	var files []msteams.ChatFile
 	switch msg.Content.MsgType {
 	case event.MsgImage, event.MsgFile, event.MsgVideo, event.MsgAudio:
-		media, files, err := t.matrixMediaToTeams(ctx, msg)
+		var err error
+		media, files, err = t.matrixMediaToTeams(ctx, msg)
 		if err != nil {
 			return nil, failedSend(err)
 		}
@@ -125,6 +136,7 @@ func (t *TeamsClient) HandleMatrixMessage(ctx context.Context, msg *bridgev2.Mat
 			ID:        teamsid.MakeMessageID(threadID, id),
 			SenderID:  teamsid.MakeUserID(t.UserMRI),
 			Timestamp: teamsArrivalTime(id),
+			Metadata:  editMetadata(ctx, sentEditRecord(replyTo, replyFrom, media, files)),
 		},
 	}, nil
 }
@@ -254,17 +266,7 @@ func (t *TeamsClient) HandleMatrixEdit(ctx context.Context, msg *bridgev2.Matrix
 	if !t.IsLoggedIn() {
 		return bridgev2.ErrNotLoggedIn
 	}
-	threadID, messageID, ok := teamsid.ParseMessageID(msg.EditTarget.ID)
-	if !ok {
-		return errors.New("invalid message id")
-	}
-	newContent := *msg.Content
-	if msg.Content.NewContent != nil {
-		newContent = *msg.Content.NewContent
-	}
-	importance := takeImportance(&newContent)
-	content, contentType, mentions := t.matrixContentToTeams(&newContent)
-	return failedSend(t.Client.EditMessage(ctx, threadID, messageID, content, msteams.SendOptions{ContentType: contentType, Mentions: mentions, Importance: importance}))
+	return t.editInTeams(ctx, msg)
 }
 
 func (t *TeamsClient) HandleMatrixMessageRemove(ctx context.Context, msg *bridgev2.MatrixMessageRemove) error {

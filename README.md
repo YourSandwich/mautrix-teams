@@ -317,6 +317,10 @@ Graph v1.0 description, regenerated with
   at a time. Calls in encrypted rooms aren't supported. The chat of a
   meeting hosted by a personal account or another organisation isn't
   reachable for a guest, so only its call is bridged.
+- **Edits from Matrix** send the message's quote, pictures and files again,
+  since a Teams edit replaces the whole message. The bridge keeps them for
+  your own messages from this version on; an edit of an older message, or of
+  one holding a card, is refused with a notice, so edit that one in Teams.
 - **Out of office and resetting the status** go through Microsoft Graph and
   need the `MailboxSettings.ReadWrite` and `Presence.ReadWrite` permissions
   on the Teams sign-in; the bridge says so when Microsoft refuses.

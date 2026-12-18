@@ -48,9 +48,16 @@ type PortalMetadata struct {
 	UpcomingText   string     `json:"upcoming_text,omitempty"`
 }
 
+// MessageMetadata keeps, for a message of the user's own, what an edit from
+// Matrix must send to Teams again; nil for older messages and other people's.
+type MessageMetadata struct {
+	Edit *editRecord `json:"edit,omitempty"`
+}
+
 func (tc *TeamsConnector) GetDBMetaTypes() database.MetaTypes {
 	return database.MetaTypes{
 		Portal:    func() any { return &PortalMetadata{} },
 		UserLogin: func() any { return &UserLoginMetadata{} },
+		Message:   func() any { return &MessageMetadata{} },
 	}
 }

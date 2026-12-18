@@ -730,6 +730,13 @@ func (t *TeamsClient) convertIncomingEdit(
 			continue
 		}
 		delete(byPart, ex.PartID)
+		// An edit made in Teams replaces what a Matrix edit must send again.
+		if data.From == t.UserMRI {
+			ex.Metadata = &MessageMetadata{}
+			if meta, ok := p.DBMetadata.(*MessageMetadata); ok {
+				ex.Metadata = meta
+			}
+		}
 		out.ModifiedParts = append(out.ModifiedParts, &bridgev2.ConvertedEditPart{
 			Part:    ex,
 			Type:    p.Type,
@@ -770,10 +777,9 @@ func (t *TeamsClient) convertIncomingMessage(
 			cardContent.Format = event.FormatHTML
 			cardContent.FormattedBody = cardHTML
 		}
-		return inThread(&bridgev2.ConvertedMessage{Parts: []*bridgev2.ConvertedMessagePart{{
-			Type:    event.EventMessage,
-			Content: cardContent,
-		}}}, data, replyParent), nil
+		parts := []*bridgev2.ConvertedMessagePart{{Type: event.EventMessage, Content: cardContent}}
+		t.keepEditRecord(ctx, data, parts)
+		return inThread(&bridgev2.ConvertedMessage{Parts: parts}, data, replyParent), nil
 	}
 	parts := t.convertAttachments(ctx, intent, content)
 	parts = append(parts, t.convertSharedFiles(ctx, intent, data.SharedFiles)...)
@@ -802,6 +808,7 @@ func (t *TeamsClient) convertIncomingMessage(
 	if len(parts) == 0 {
 		return nil, bridgev2.ErrIgnoringRemoteEvent
 	}
+	t.keepEditRecord(ctx, data, parts)
 	// Multi-part messages need distinct PartIDs so the message/part_id UNIQUE
 	// constraint in bridgev2's DB doesn't collide on insert.
 	if len(parts) > 1 {

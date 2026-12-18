@@ -299,8 +299,8 @@ func oneDriveName(name string) string {
 	return strings.TrimSpace(name)
 }
 
-// fileCardsJSON builds properties.files the way the Teams web client posts it.
-func fileCardsJSON(files []ChatFile) string {
+// FileCardsJSON builds properties.files the way the Teams web client posts it.
+func FileCardsJSON(files []ChatFile) string {
 	cards := make([]map[string]any, len(files))
 	for i, f := range files {
 		ext := strings.TrimPrefix(strings.ToLower(path.Ext(f.Name)), ".")

@@ -7806,7 +7806,7 @@ components:
         - "pkg/msteams/messages.go:sendMessageRequest"
         - "pkg/msteams/messages.go:messageTypeFor"
         - "pkg/msteams/messages.go:buildProperties"
-        - "pkg/msteams/chatfiles.go:fileCardsJSON"
+        - "pkg/msteams/chatfiles.go:FileCardsJSON"
         - "pkg/connector/handlematrix.go:TeamsClient.HandleMatrixMessage"
         - "pkg/connector/handlematrix.go:TeamsClient.matrixMediaToTeams"
         - "purple-teams@f7eb519 teams_contacts.c:735-775"
@@ -11842,7 +11842,7 @@ components:
       type: object
       description: |
         One entry of `properties.files` as the enterprise web client posts it for a file shared from
-        its OneDrive (the bridge's `fileCardsJSON` builds the same shape). Values come from
+        its OneDrive (the bridge's `FileCardsJSON` builds the same shape). Values come from
         `uploadChatFile` (or the chunked upload) and `inviteChatFileMembers`. The web client sent
         `permissionScope: null` and `sharepointIds {listId, listItemUniqueId, siteId, siteUrl, webId,
         driveId}` with nulls where it had no value; the bridge sends `permissionScope: SpecificPeople`.
@@ -11982,7 +11982,7 @@ components:
           webId: null
           driveId: null
       x-evidence:
-        - "pkg/msteams/chatfiles.go:fileCardsJSON"
+        - "pkg/msteams/chatfiles.go:FileCardsJSON"
         - "captured: enterprise/fileupload"
     AlertsRequest:
       type: object

@@ -252,7 +252,7 @@ func TestBuildPropertiesWithFiles(t *testing.T) {
 
 func TestChannelFileCard(t *testing.T) {
 	var cards []map[string]any
-	if err := json.Unmarshal([]byte(fileCardsJSON([]ChatFile{{Name: "a.pdf", UniqueID: "7399cf53", SiteURL: "https://contoso.sharepoint.com/sites/Team", InChannel: true}})), &cards); err != nil || len(cards) != 1 {
+	if err := json.Unmarshal([]byte(FileCardsJSON([]ChatFile{{Name: "a.pdf", UniqueID: "7399cf53", SiteURL: "https://contoso.sharepoint.com/sites/Team", InChannel: true}})), &cards); err != nil || len(cards) != 1 {
 		t.Fatalf("cards = %v (%v)", cards, err)
 	}
 	card := cards[0]

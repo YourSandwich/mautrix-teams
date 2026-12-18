@@ -89,6 +89,14 @@ func (f fakeMatrix) GhostIntent(userID networkid.UserID) bridgev2.MatrixAPI {
 func (fakeMatrix) FormatGhostMXID(userID networkid.UserID) id.UserID {
 	return id.NewUserID("msteams_"+string(userID), "example.com")
 }
+func (fakeMatrix) ParseGhostMXID(userID id.UserID) (networkid.UserID, bool) {
+	local, server, err := userID.Parse()
+	if err != nil || server != "example.com" {
+		return "", false
+	}
+	ghost, ok := strings.CutPrefix(local, "msteams_")
+	return networkid.UserID(ghost), ok
+}
 func (f fakeMatrix) GetMembers(context.Context, id.RoomID) (map[id.UserID]*event.MemberEventContent, error) {
 	return f.members, nil
 }
