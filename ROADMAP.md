@@ -76,7 +76,8 @@ as a downloadable attachment rather than an inline player.
 - [x] Live roster and chat-name sync in both directions; invites, kicks and
   group creation from Matrix.
 - [x] Catch-up after Trouter message loss and after every reconnect, at most
-  one every five minutes; a silent socket is dropped after 100 seconds.
+  one every five minutes; a silent socket is dropped 100 to 130 seconds after
+  its last frame.
 
 ## Phase 7: calls - mostly done
 

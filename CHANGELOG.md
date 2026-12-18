@@ -18,6 +18,9 @@ Versioning](https://semver.org/spec/v2.0.0.html).
 - A call notice in a group or meeting chat names who started the call when the
   bridge knows it: the bridge learns it from the meeting's live state, which it
   reads with `calls.element_call` on. Otherwise the notice reads as before.
+  The name stays on every end notice and edit of that call until the next
+  call starts; a name holding a control or bidirectional control character
+  (such as U+202E) is not shown.
 - A pinned agenda of what is still ahead today and tomorrow in your Teams
   calendar, in your room with the bridge bot, edited in place as the calendar
   changes. It is off by default (`calls.meeting_agenda`), and each login can
@@ -25,7 +28,10 @@ Versioning](https://semver.org/spec/v2.0.0.html).
   meeting shows its title and organiser; any other event shows its time and
   "Busy". Times are in your calendar's offset from UTC. The agenda turns to the
   new day at your calendar's midnight, from the last calendar read. A meeting
-  moved without Teams telling the bridge shows at the next hourly read.
+  moved without Teams telling the bridge shows at the next hourly read. In the
+  agenda and in reminders, a control or bidirectional control character in a
+  meeting's title shows as a space, and an organiser whose name holds one is
+  not named.
 - A reminder a few minutes before each Teams meeting in your calendar: in the
   meeting chat's room when that room is yours alone, otherwise in your room
   with the bridge bot. It names the meeting, its time, its organiser and the
@@ -36,8 +42,10 @@ Versioning](https://semver.org/spec/v2.0.0.html).
   posted. A restart neither loses nor repeats one, unless the homeserver forgot
   the send in between: Synapse remembers it for 30 to 60 minutes and not across
   its own restart, and then a second reminder is posted rather than none. A
-  reminder can be missed while the Teams calendar cannot be read. A meeting
-  moved without Teams telling the bridge is seen at the next hourly read.
+  reminder that could not be posted is tried again each minute until its
+  meeting starts. A reminder can be missed while the Teams calendar cannot be
+  read. A meeting moved without Teams telling the bridge is seen at the next
+  hourly read.
 
 ### Changed
 
@@ -80,10 +88,17 @@ Versioning](https://semver.org/spec/v2.0.0.html).
   sets the Teams logo as the bot avatar only while that key is empty, when it
   uploads the logo (the first start, or when its cached copy
   `mautrix-teams.icon.<hash>` in the working directory is gone). A set key, or
-  `remove`, is never overridden.
+  `remove`, is never overridden. With the key empty, a bot avatar set by hand is
+  replaced when the logo is uploaded; set the key, or `remove`, to keep your
+  own.
 - Links in adaptive cards follow the same rule as links in messages: ftp and
   magnet addresses become links too, as the Matrix spec allows; javascript:,
   data:, file: and other addresses stay text.
+- The bridge finds the homeserver's LiveKit service for Element Call through
+  the Matrix spec's stable `GET /_matrix/client/v1/rtc/transports` first, and
+  reads `.well-known` only when the homeserver doesn't list one there. Call
+  membership, the delayed leave and the LiveKit token stay as Element Call's
+  default mode reads them.
 
 ### Removed
 
@@ -105,7 +120,9 @@ Versioning](https://semver.org/spec/v2.0.0.html).
 - A Teams card the bridge cannot draw, such as one made of pictures, tables,
   rich text or a hero card, no longer arrives in Matrix as an empty message. It
   shows as a short line, "Card:" with the text it holds, then its link, or
-  "Card: open it in Teams to see it" when it holds neither.
+  "Card: open it in Teams to see it" when it holds neither. A card the bridge
+  cannot read at all shows that last line too, instead of the whole message
+  being left out.
 - Cards a message carries in its properties now show after the message's text
   instead of being left out.
 - When the push connection to Teams stops delivering without closing, the
@@ -147,7 +164,9 @@ Versioning](https://semver.org/spec/v2.0.0.html).
   edit come in too.
 - A reply from Matrix shows the quoted message's text in the Teams quote box
   instead of "…", also after the reply is edited, and carries the reference to
-  the quoted message that Teams' own replies carry.
+  the quoted message that Teams' own replies carry. When the quoted message
+  was edited, the quote shows its newest text, as the homeserver reports the
+  edit.
 - A mention sent from Matrix carries the person's name and the mention id in
   the form Teams' own clients send, and mentions coming from Teams are matched
   to the right person even when Teams lists them out of order, so an @everyone
@@ -168,6 +187,16 @@ Versioning](https://semver.org/spec/v2.0.0.html).
   its `https://`, and followed by the sentence's comma, semicolon or full stop;
   a full stop right after the code is kept. The log names why a paste was
   refused, never the paste.
+- A mention in a plain-text Matrix message (no formatting) highlights the
+  person in Teams the way a mention pill does: their name becomes the mention,
+  matched only as a whole word, and the mention carries their name.
+- The ids in a reply's quote are escaped as HTML attributes.
+- Pictures, videos and voice messages sent from Matrix write the address and
+  id Teams' media service answers into Teams' HTML escaped, and an answer whose
+  object id is not shaped like one is refused before anything is uploaded.
+- A picture or file from Matrix that Teams' media service refuses no longer
+  shows the service's answer in the room: the notice names the status, and the
+  answer's first 512 bytes go to the debug log only.
 
 ### Security
 
