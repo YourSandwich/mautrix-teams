@@ -20,7 +20,6 @@ import (
 	"encoding/base64"
 	"encoding/json"
 	"html"
-	"net/url"
 	"regexp"
 	"strings"
 	"unicode/utf8"
@@ -107,7 +106,7 @@ func renderCards(cards []cardEntry) (plain, htmlOut string, ok bool) {
 	return strings.Trim(p.String(), "\n"), strings.Trim(h.String(), "\n"), true
 }
 
-// renderCardActions writes a card's web and mail links and reports whether it wrote one.
+// renderCardActions writes a card's links the spec allows and reports whether it wrote one.
 func renderCardActions(raw json.RawMessage, p, h *strings.Builder) bool {
 	var actions []struct {
 		Type  string `json:"type"`
@@ -119,7 +118,7 @@ func renderCardActions(raw json.RawMessage, p, h *strings.Builder) bool {
 	}
 	linked := false
 	for _, a := range actions {
-		if a.Type != "Action.OpenUrl" || !linkable(a.URL) {
+		if a.Type != "Action.OpenUrl" || !specLink(a.URL) {
 			continue
 		}
 		title := a.Title
@@ -154,7 +153,7 @@ func writeCardFallback(texts []string, p, h *strings.Builder) {
 	h.WriteString("<p><b>" + cardFallbackHeading + "</b> " + strings.Join(markup, " - ") + "</p>")
 }
 
-// cardTexts reads a card's texts and its first web or mail link in document order, leaving out the card's own
+// cardTexts reads a card's texts and its first link the spec allows in document order, leaving out the card's own
 // actions, which render as links: at most maxCardTexts texts of maxCardTextBytes together, the last cut on a rune
 // boundary. One pass over the tokens; the decoder matches the delimiters and bounds the nesting.
 func cardTexts(raw json.RawMessage) (texts []string, link string) {
@@ -181,7 +180,7 @@ func cardTexts(raw json.RawMessage) (texts []string, link string) {
 			}
 			texts = append(texts, s)
 		case "url":
-			if link == "" && linkable(s) {
+			if link == "" && specLink(s) {
 				link = s
 			}
 		}
@@ -313,7 +312,7 @@ func cardTextPlain(text string) string {
 
 // cardTextHTML renders a card TextBlock's markdown-lite text as Matrix HTML:
 // Skype mention spans become their display name, the rest is escaped, then
-// **bold** and [text](url) links to web and mail addresses are re-applied.
+// **bold** and [text](url) links with an address the spec allows are re-applied.
 func cardTextHTML(text string) string {
 	text = mentionSpanRe.ReplaceAllString(text, "$1")
 	text = html.EscapeString(text)
@@ -321,18 +320,12 @@ func cardTextHTML(text string) string {
 	text = mdLinkRe.ReplaceAllStringFunc(text, func(link string) string {
 		m := mdLinkRe.FindStringSubmatch(link)
 		// The text is escaped, so a < or > in the URL can only be a <b> tag from the bold pass.
-		if len(m) != 3 || strings.ContainsAny(m[2], "<>") || !linkable(html.UnescapeString(m[2])) {
+		if len(m) != 3 || strings.ContainsAny(m[2], "<>") || !specLink(html.UnescapeString(m[2])) {
 			return link
 		}
 		return `<a href="` + m[2] + `">` + m[1] + `</a>`
 	})
 	return strings.ReplaceAll(text, "\n", "<br>")
-}
-
-// linkable reports whether a card URL may become a link: web and mail addresses, never javascript: or data:.
-func linkable(raw string) bool {
-	u, err := url.Parse(raw)
-	return err == nil && (u.Scheme == "https" || u.Scheme == "http" || u.Scheme == "mailto")
 }
 
 func rawString(raw json.RawMessage) string {

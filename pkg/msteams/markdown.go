@@ -490,6 +490,12 @@ func TeamsFormattingToMatrix(in string) string {
 // (instant_messaging.md, the HTML section); a relative address has none.
 var specLinkSchemes = []string{"https", "http", "ftp", "mailto", "magnet"}
 
+// specLink reports whether href may be a link in a Matrix formatted body: absolute, with a scheme the spec allows.
+func specLink(href string) bool {
+	u, err := url.Parse(href)
+	return err == nil && slices.Contains(specLinkSchemes, u.Scheme)
+}
+
 // keepSpecLinks turns each <a> carrying an href the spec does not allow into a
 // bare <a>, keeping its text, and passes every other byte as it came. Raw-text
 // elements are read as markup, so no link hides in one.
@@ -526,7 +532,7 @@ func specLinkTag(raw string, tok *html.Tokenizer) string {
 			continue
 		}
 		href := string(val)
-		if u, err := url.Parse(href); err != nil || !slices.Contains(specLinkSchemes, u.Scheme) {
+		if !specLink(href) {
 			return "<a>"
 		}
 		if strings.Count(strings.ToLower(raw), "href") > 1 {

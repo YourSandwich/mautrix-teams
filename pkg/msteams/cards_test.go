@@ -332,12 +332,12 @@ func swiftContent(activity []byte) string {
 
 var cardTag = regexp.MustCompile(`</?[pb]>|<br>|</a>|<a href="([^"<>]*)">`)
 
-// checkCardHTML fails unless every <, > and " belongs to a tag the renderer writes, each href a linkable URL.
+// checkCardHTML fails unless every <, > and " belongs to a tag the renderer writes, each href one the spec allows.
 func checkCardHTML(t *testing.T, htmlOut string) {
 	t.Helper()
 	for _, m := range cardTag.FindAllStringSubmatch(htmlOut, -1) {
-		if m[1] != "" && !linkable(html.UnescapeString(m[1])) {
-			t.Errorf("href %q is no web or mail link", m[1])
+		if m[1] != "" && !specLink(html.UnescapeString(m[1])) {
+			t.Errorf("href %q is no link the spec allows", m[1])
 		}
 	}
 	if rest := cardTag.ReplaceAllString(htmlOut, ""); strings.ContainsAny(rest, `<>"`) {
