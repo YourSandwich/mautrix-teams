@@ -23,6 +23,7 @@ import (
 	"encoding/base64"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"io"
 	"net/http"
 	"net/http/httptest"
@@ -485,5 +486,140 @@ func TestConnectAfterARefusalSendsNothing(t *testing.T) {
 	}
 	if c.IsLoggedIn() {
 		t.Error("the client counts as logged in after Connect")
+	}
+}
+
+func TestTrouterTick(t *testing.T) {
+	t0 := time.Unix(1_700_000_000, 0)
+	pinged := 0
+	ping := func() error { pinged++; return nil }
+	var silent *trouterSilentError
+	if err := trouterTick(t0.Add(trouterSilenceLimit+time.Second), t0, ping); !errors.As(err, &silent) ||
+		silent.silent != trouterSilenceLimit+time.Second || pinged != 0 {
+		t.Errorf("past the silence limit: %v after %d pings, want the session ended without a ping", err, pinged)
+	}
+	if err := trouterTick(t0.Add(trouterSilenceLimit), t0, ping); err != nil || pinged != 1 {
+		t.Errorf("at the silence limit: %v after %d pings, want one ping", err, pinged)
+	}
+	broken := errors.New("broken pipe")
+	if err := trouterTick(t0, t0, func() error { return broken }); !errors.Is(err, broken) {
+		t.Errorf("a failed ping: %v, want the session ended with the write's error", err)
+	}
+}
+
+// trouterScriptServer is a Trouter socket the test drives: it writes each string sent on send and passes on every
+// message the bridge writes back.
+func trouterScriptServer(t *testing.T) (conn *websocket.Conn, send chan<- string, got <-chan string) {
+	t.Helper()
+	frames, back := make(chan string), make(chan string, 64)
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		conn, err := websocket.Accept(w, r, nil)
+		if err != nil {
+			return
+		}
+		defer conn.CloseNow()
+		go func() {
+			for {
+				_, data, err := conn.Read(r.Context())
+				if err != nil {
+					return
+				}
+				back <- string(data)
+			}
+		}()
+		for {
+			select {
+			case <-r.Context().Done():
+				return
+			case frame := <-frames:
+				_ = conn.Write(r.Context(), websocket.MessageText, []byte(frame))
+			}
+		}
+	}))
+	t.Cleanup(srv.Close)
+	conn, _, err := websocket.Dial(context.Background(), srv.URL, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = conn.CloseNow() })
+	return conn, frames, back
+}
+
+func TestTrouterSessionEndsWhenSilentAndAFrameResetsTheSilence(t *testing.T) {
+	c := newTestClient(t)
+	t0 := time.Unix(1_700_000_000, 0)
+	var clock atomic.Int64
+	at := func(d time.Duration) { clock.Store(t0.Add(d).UnixNano()) }
+	at(0)
+	c.trouterNow = func() time.Time { return time.Unix(0, clock.Load()) }
+	ticks := make(chan time.Time)
+	c.trouterTicks = func(time.Duration) (<-chan time.Time, func()) { return ticks, func() {} }
+	conn, send, got := trouterScriptServer(t)
+	ended := make(chan error, 1)
+	go func() {
+		_, err := c.trouterSession1(conn, &trouterInfo{SURL: "https://trouter.example.invalid/surl/"}, "endpoint", false)
+		ended <- err
+	}()
+	await := func(want string) {
+		t.Helper()
+		for {
+			select {
+			case err := <-ended:
+				t.Fatalf("the session ended (%v) before %q came back", err, want)
+			case msg := <-got:
+				if strings.Contains(msg, want) {
+					return
+				}
+			}
+		}
+	}
+	send <- "2::"
+	await("2::")
+	at(90 * time.Second)
+	send <- "2::"
+	await("2::")
+	at(150 * time.Second)
+	ticks <- time.Time{}
+	await(`"name":"ping"`)
+	at(191 * time.Second)
+	ticks <- time.Time{}
+	select {
+	case ticks <- time.Time{}:
+		t.Fatal("the ping ticker lived on past 101 s of silence")
+	case err := <-ended:
+		var silent *trouterSilentError
+		if !errors.As(err, &silent) || silent.silent != 101*time.Second {
+			t.Errorf("the session ended with %v, want it silent for 101 s since its last frame", err)
+		}
+	}
+}
+
+func TestTrouterSessionEndIsLoggedWithoutDetail(t *testing.T) {
+	logged := new(bytes.Buffer)
+	c := newTestClient(t)
+	c.log = zerolog.New(logged)
+	c.logTrouterSessionEnd(&trouterSilentError{silent: 101*time.Second + 400*time.Millisecond})
+	c.logTrouterSessionEnd(fmt.Errorf("ping write: %w", io.ErrClosedPipe))
+	c.logTrouterSessionEnd(nil)
+	lines := logLines(t, logged)
+	if len(lines) != 2 || lines[0].Message != "Trouter silent too long; reconnecting" || lines[0].Level != "warn" ||
+		lines[0].SilentS != 101 || lines[1].Message != "Trouter session ended; reconnecting" {
+		t.Errorf("logged %+v, want the silence with its seconds, then the other end", lines)
+	}
+}
+
+func TestTrouterReconnectAsksForAResyncOnceUp(t *testing.T) {
+	up := []string{"1::", `6:::2+["pong"]`}
+	for _, tc := range []struct {
+		name     string
+		sessions int
+		want     int
+	}{{"the first session alone", 1, 0}, {"a session after a reconnect", 2, 1}} {
+		c, conn, info, _ := fakeTeamsClient(t, &fakeTeams{registers: []int{http.StatusOK, http.StatusOK}, frames: [][]string{up, up}}, tc.sessions)
+		c.wg.Add(1)
+		c.runTrouter(conn, info, "endpoint")
+		if n := len(c.resyncNeeded); n != tc.want {
+			t.Errorf("%s: %d resync requests, want %d", tc.name, n, tc.want)
+		}
 	}
 }

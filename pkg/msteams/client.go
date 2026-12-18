@@ -136,6 +136,8 @@ type Client struct {
 	trouterCount    atomic.Uint64
 	trouterCmdSeq   atomic.Uint64
 	trouterWait     func(time.Duration) <-chan time.Time
+	trouterNow      func() time.Time
+	trouterTicks    func(time.Duration) (ticks <-chan time.Time, stop func())
 
 	cachedNamesLock sync.RWMutex
 	cachedNames     map[string]string
@@ -280,6 +282,8 @@ func NewClient(cfg ClientConfig) (*Client, error) {
 
 		credentialsRefused: make(chan error, 1),
 		trouterWait:        time.After,
+		trouterNow:         time.Now,
+		trouterTicks:       newTicks,
 		refusedScopes:      make(map[string]bool),
 		refusedSharePoint:  make(map[string]bool),
 		redirectPairs:      make(map[[2]string]struct{}),
@@ -390,6 +394,19 @@ func (c *Client) Events() <-chan Event {
 
 func (c *Client) ResyncNeeded() <-chan struct{} {
 	return c.resyncNeeded
+}
+
+func newTicks(d time.Duration) (<-chan time.Time, func()) {
+	t := time.NewTicker(d)
+	return t.C, t.Stop
+}
+
+// requestResync asks the connector for one chat resync; one still pending covers this request.
+func (c *Client) requestResync() {
+	select {
+	case c.resyncNeeded <- struct{}{}:
+	default:
+	}
 }
 
 func (c *Client) CredentialsRefused() <-chan error {

@@ -30,6 +30,7 @@ import (
 	"net/http"
 	"net/url"
 	"strings"
+	"sync/atomic"
 	"time"
 
 	"github.com/coder/websocket"
@@ -243,22 +244,40 @@ func trouterCommonQuery(info *trouterInfo, endpoint string, conNum uint64) url.V
 const (
 	trouterFirstWait = 5 * time.Second
 	trouterMaxWait   = 5 * time.Minute
+	// Three answered pings missed: a socket this quiet is dead or deaf, though TCP has not said so.
+	trouterSilenceLimit = 100 * time.Second
 )
+
+// trouterSilentError ends a session that sent no frame for longer than trouterSilenceLimit.
+type trouterSilentError struct{ silent time.Duration }
+
+func (e *trouterSilentError) Error() string {
+	return fmt.Sprintf("no frame for %s", e.silent)
+}
+
+// trouterTick is one ping tick of a session: the reason to end it, or nil once the ping went out.
+func trouterTick(now, lastFrame time.Time, ping func() error) error {
+	if silent := now.Sub(lastFrame); silent > trouterSilenceLimit {
+		return &trouterSilentError{silent: silent}
+	}
+	if err := ping(); err != nil {
+		return fmt.Errorf("ping write: %w", err)
+	}
+	return nil
+}
 
 // runTrouter is the long-running goroutine that drains the WS, sends pings,
 // and reconnects on failure. Returns when the Client is torn down or gives up on its credentials.
 func (c *Client) runTrouter(conn *websocket.Conn, info *trouterInfo, endpoint string) {
 	defer c.wg.Done()
 	wait := trouterFirstWait
-	for {
-		up, err := c.trouterSession1(conn, info, endpoint)
+	for reconnected := false; ; reconnected = true {
+		up, err := c.trouterSession1(conn, info, endpoint, reconnected)
 		conn.Close(websocket.StatusNormalClosure, "")
 		if c.stopCtx.Err() != nil {
 			return
 		}
-		if err != nil {
-			c.log.Warn().Err(err).Msg("Trouter session ended; reconnecting")
-		}
+		c.logTrouterSessionEnd(err)
 		if up {
 			wait = trouterFirstWait
 		}
@@ -269,6 +288,16 @@ func (c *Client) runTrouter(conn *websocket.Conn, info *trouterInfo, endpoint st
 			}
 			return
 		}
+	}
+}
+
+func (c *Client) logTrouterSessionEnd(err error) {
+	var silent *trouterSilentError
+	switch {
+	case errors.As(err, &silent):
+		c.log.Warn().Int64("silent_s", int64(silent.silent/time.Second)).Msg("Trouter silent too long; reconnecting")
+	case err != nil:
+		c.log.Warn().Err(err).Msg("Trouter session ended; reconnecting")
 	}
 }
 
@@ -295,23 +324,28 @@ func (c *Client) trouterReconnect(endpoint string, wait time.Duration) (*websock
 	}
 }
 
-func (c *Client) trouterSession1(conn *websocket.Conn, info *trouterInfo, endpoint string) (up bool, err error) {
-	ctx, cancel := context.WithCancel(c.stopCtx)
-	defer cancel()
+// trouterSession1 drains one socket until it fails, falls silent or the client stops; after a reconnect, the session
+// coming up asks for a chat resync, for what the gap between the sockets missed.
+func (c *Client) trouterSession1(conn *websocket.Conn, info *trouterInfo, endpoint string, reconnected bool) (up bool, err error) {
+	ctx, cancel := context.WithCancelCause(c.stopCtx)
+	defer cancel(nil)
+	var lastFrame atomic.Int64
+	lastFrame.Store(c.trouterNow().UnixNano())
 
-	// Ping ticker. Sent on socket.io message channel #5.
+	// Ping ticker, sent on socket.io message channel #5; a silent socket or a failed ping ends the session.
 	c.wg.Add(1)
 	go func() {
 		defer c.wg.Done()
-		t := time.NewTicker(trouterPingInterval)
-		defer t.Stop()
+		ticks, stop := c.trouterTicks(trouterPingInterval)
+		defer stop()
+		ping := func() error { return c.trouterSendSequential(ctx, conn, `{"name":"ping"}`) }
 		for {
 			select {
 			case <-ctx.Done():
 				return
-			case <-t.C:
-				if err := c.trouterSendSequential(ctx, conn, `{"name":"ping"}`); err != nil {
-					c.log.Debug().Err(err).Msg("Trouter ping write failed")
+			case <-ticks:
+				if cause := trouterTick(c.trouterNow(), time.Unix(0, lastFrame.Load()), ping); cause != nil {
+					cancel(cause)
 					return
 				}
 			}
@@ -338,14 +372,21 @@ func (c *Client) trouterSession1(conn *websocket.Conn, info *trouterInfo, endpoi
 	for {
 		typ, data, err := conn.Read(ctx)
 		if err != nil {
+			if cause := context.Cause(ctx); ctx.Err() != nil && c.stopCtx.Err() == nil {
+				return up, cause
+			}
 			return up, err
 		}
+		lastFrame.Store(c.trouterNow().UnixNano())
 		if typ != websocket.MessageText {
 			continue
 		}
 		if by := c.handleTrouterFrame(ctx, conn, info, endpoint, data); by != "" && !up {
 			up = true
 			c.log.Debug().Str("by", by).Msg("Trouter session confirmed up")
+			if reconnected {
+				c.requestResync()
+			}
 		}
 	}
 }
@@ -504,10 +545,7 @@ func (c *Client) handleTrouterEvent(payload []byte) {
 	}
 	if ev.Name == "trouter.message_loss" {
 		c.log.Warn().Msg("Trouter signalled message_loss; requesting chat resync")
-		select {
-		case c.resyncNeeded <- struct{}{}:
-		default:
-		}
+		c.requestResync()
 	}
 }
 

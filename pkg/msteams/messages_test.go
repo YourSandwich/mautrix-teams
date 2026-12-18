@@ -839,9 +839,11 @@ func loggingClient(t *testing.T) (*Client, *bytes.Buffer) {
 
 type logLine struct {
 	Message string `json:"message"`
+	Level   string `json:"level"`
 	From    string `json:"from_host"`
 	To      string `json:"to_host"`
 	By      string `json:"by"`
+	SilentS int64  `json:"silent_s"`
 }
 
 func logLines(t *testing.T, logged *bytes.Buffer) []logLine {

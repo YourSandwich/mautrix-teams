@@ -717,3 +717,44 @@ func TestBrowserSignInRefusalIsShownAndLoggedByName(t *testing.T) {
 		}
 	}
 }
+
+func TestResyncLoopPacesItsResyncs(t *testing.T) {
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	t0 := time.Unix(1_700_000_000, 0)
+	var clock atomic.Int64
+	clock.Store(t0.UnixNano())
+	now := func() time.Time { return time.Unix(0, clock.Load()) }
+	advance := func(d time.Duration) { clock.Add(int64(d)) }
+	type resync struct {
+		at      time.Time
+		pending int // signals left when it runs; the loop alone takes them, and it is busy here
+	}
+	signals, waits, fire, resynced := make(chan struct{}, 1), make(chan time.Duration), make(chan time.Time), make(chan resync)
+	after := func(d time.Duration) <-chan time.Time { waits <- d; return fire }
+	go resyncLoop(ctx, signals, now, after, func(context.Context) { resynced <- resync{now(), len(signals)} })
+	resyncAfter := func(signalsWhileWaiting int) (time.Duration, resync) {
+		t.Helper()
+		signals <- struct{}{}
+		d := <-waits
+		for range signalsWhileWaiting {
+			signals <- struct{}{}
+		}
+		advance(d)
+		fire <- time.Time{}
+		return d, <-resynced
+	}
+
+	if d, r := resyncAfter(0); d != resyncDelay || !r.at.Equal(t0.Add(resyncDelay)) {
+		t.Errorf("the first signal: resync after %v at %v, want after the %v fold alone", d, r.at, resyncDelay)
+	}
+	advance(time.Minute)
+	if d, r := resyncAfter(1); d != 4*time.Minute || !r.at.Equal(t0.Add(resyncDelay+minResyncGap)) || r.pending != 0 {
+		t.Errorf("signals a minute after a resync: resync after %v at %v with %d left, want one at the %v gap's end covering both",
+			d, r.at, r.pending, minResyncGap)
+	}
+	advance(time.Hour)
+	if d, _ := resyncAfter(0); d != resyncDelay {
+		t.Errorf("a reconnect long after the last resync: resync after %v, want at once after the %v fold alone", d, resyncDelay)
+	}
+}

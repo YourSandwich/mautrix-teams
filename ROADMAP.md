@@ -74,7 +74,8 @@ as a downloadable attachment rather than an inline player.
 - [ ] Channel read-only mode.
 - [x] Live roster and chat-name sync in both directions; invites, kicks and
   group creation from Matrix.
-- [x] Catch-up after Trouter message loss.
+- [x] Catch-up after Trouter message loss and after every reconnect, at most
+  one every five minutes; a silent socket is dropped after 100 seconds.
 
 ## Phase 7: calls - mostly done
 
