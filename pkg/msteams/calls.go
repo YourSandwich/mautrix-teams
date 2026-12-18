@@ -70,7 +70,6 @@ func (e *CallFailedError) Error() string {
 
 type Call struct {
 	c           *Client
-	ic3         string
 	endpoints   callingEndpoints
 	surl        string
 	endpointID  string
@@ -365,13 +364,12 @@ func (c *Client) newCall(ctx context.Context, threadID string) (*Call, error) {
 	if surl == nil || *surl == "" {
 		return nil, errors.New("trouter is not connected")
 	}
-	ic3, err := c.scopedToken(ctx, &c.ic3Auth, c.RefreshIC3Token)
-	if err != nil {
+	// Only fails early where no IC3 token can be had; each request takes its own.
+	if _, err := c.scopedToken(ctx, &c.ic3Auth, c.RefreshIC3Token); err != nil {
 		return nil, fmt.Errorf("ic3 token: %w", err)
 	}
 	return &Call{
 		c:           c,
-		ic3:         ic3,
 		endpoints:   endpoints,
 		surl:        *surl,
 		endpointID:  newUUIDv4(),
@@ -637,16 +635,34 @@ func (call *Call) post(ctx context.Context, url, messageID string, migration boo
 	return call.request(ctx, http.MethodPost, url, messageID, migration, body, out)
 }
 
+// request sends a call-control request with the IC3 token current at that
+// moment, as a call can outlive the token it started with; a 401 refreshes
+// the token once and sends the request again.
 func (call *Call) request(ctx context.Context, method, url, messageID string, migration bool, body, out any) (http.Header, error) {
 	raw, err := json.Marshal(body)
 	if err != nil {
 		return nil, err
 	}
+	hdr, err := call.send(ctx, method, url, messageID, migration, raw, out)
+	if errors.Is(err, ErrTokenExpired) {
+		if rerr := call.c.RefreshIC3Token(ctx); rerr != nil {
+			return nil, fmt.Errorf("ic3 refresh after 401: %w", rerr)
+		}
+		hdr, err = call.send(ctx, method, url, messageID, migration, raw, out)
+	}
+	return hdr, err
+}
+
+func (call *Call) send(ctx context.Context, method, url, messageID string, migration bool, raw []byte, out any) (http.Header, error) {
+	ic3, err := call.c.scopedToken(ctx, &call.c.ic3Auth, call.c.RefreshIC3Token)
+	if err != nil {
+		return nil, fmt.Errorf("ic3 token: %w", err)
+	}
 	req, err := http.NewRequestWithContext(ctx, method, url, bytes.NewReader(raw))
 	if err != nil {
 		return nil, err
 	}
-	req.Header.Set("Authorization", "Bearer "+call.ic3)
+	req.Header.Set("Authorization", "Bearer "+ic3)
 	req.Header.Set("X-Skypetoken", call.c.skypeTokenValue())
 	req.Header.Set("Content-Type", "application/json")
 	req.Header.Set("x-microsoft-skype-chain-id", call.chainID)
@@ -665,6 +681,9 @@ func (call *Call) request(ctx context.Context, method, url, messageID string, mi
 	}
 	defer resp.Body.Close()
 	data, _ := io.ReadAll(io.LimitReader(resp.Body, 1<<20))
+	if resp.StatusCode == http.StatusUnauthorized {
+		return nil, fmt.Errorf("%w: %s", ErrTokenExpired, data)
+	}
 	if resp.StatusCode >= 300 {
 		return nil, fmt.Errorf("%d %s", resp.StatusCode, data)
 	}
