@@ -6,6 +6,148 @@ Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+### Added
+
+- An organisation's own emoji in a Teams message shows in Matrix as its
+  picture, in clients that show inline custom emoji. In other clients, a
+  message holding nothing but such emoji shows each emoji's name, and other
+  messages show as before.
+- A call notice in a group or meeting chat names who started the call when the
+  bridge knows it: the bridge learns it from the meeting's live state, which it
+  reads with `calls.element_call` on. Otherwise the notice reads as before.
+- A pinned agenda of what is still ahead today and tomorrow in your Teams
+  calendar, in your room with the bridge bot, edited in place as the calendar
+  changes. It is off by default (`calls.meeting_agenda`), and each login can
+  turn it on or off for itself with `meeting-notices agenda on|off`. A Teams
+  meeting shows its title and organiser; any other event shows its time and
+  "Busy". Times are in your calendar's offset from UTC. The agenda turns to the
+  new day at your calendar's midnight, from the last calendar read. A meeting
+  moved without Teams telling the bridge shows at the next hourly read.
+- A reminder a few minutes before each Teams meeting in your calendar: in the
+  meeting chat's room when that room is yours alone, otherwise in your room
+  with the bridge bot. It names the meeting, its time, its organiser and the
+  join link `create-meeting` shows. Off by default
+  (`calls.meeting_reminder_minutes: 0`); each login sets its own lead of 1 to
+  60 minutes with `meeting-notices reminder <minutes>` or turns it off with
+  `meeting-notices reminder off`. A reminder whose meeting has started is not
+  posted. A restart neither loses nor repeats one, unless the homeserver forgot
+  the send in between: Synapse remembers it for 30 to 60 minutes and not across
+  its own restart, and then a second reminder is posted rather than none. A
+  reminder can be missed while the Teams calendar cannot be read. A meeting
+  moved without Teams telling the bridge is seen at the next hourly read.
+
+### Changed
+
+- The bridge reads the Teams calendar when any calendar notice is on for a
+  login (the pinned next meeting, the agenda or the reminders), not only with
+  `calls.upcoming_meetings`, and reads nothing while all of them are off.
+- The bridge keeps what an edit needs for your own messages from this version
+  on. An edit from Matrix of a message sent before the update is refused with a
+  notice saying the message was not changed in Teams and why, a plain-text one
+  too, since the bridge cannot tell whether it carried a quote; this fades as
+  older messages are no longer edited.
+- An edit from Matrix of a message that carries a card is refused with that
+  notice too: the bridge cannot send a card again, and a Teams edit without it
+  would delete it.
+- A Teams card nested more than eight levels deep now shows as its card line
+  ("Card:" with its text and link) instead of its full text: each level costs
+  the bridge another read of the card, and real cards nest a few.
+- The network config no longer offers `backfill.conversation_count`,
+  `backfill.enabled` or the `endpoints` host overrides: the bridge never read
+  them. History backfill is switched by mautrix-go's own `backfill.enabled` in
+  the main config's `backfill` section, beside `max_initial_messages`, and is
+  off by default there. A config that still has the old keys loads as before;
+  the bridge leaves them out when it next writes the config.
+- The plain text of a message from Teams, which Matrix clients show in
+  notifications and where they don't render formatting, is now written by
+  mautrix's own HTML parser: bold, italic, code, quotes, lists and headings
+  show in Markdown, a code block keeps its indentation, and a web link keeps
+  its address. A table's cells run together there; the formatted message
+  keeps the table.
+- Mentions from Matrix are read by mautrix's own link parser, so `matrix:`
+  links and percent-encoded `matrix.to` links to Teams users mention them too.
+- The bridge no longer replaces bridgev2's own `set-relay`, `unset-relay`,
+  `debug-account-data`, `debug-register-push` and `debug-reset-network`
+  commands with a "not supported" reply. bridgev2 answers them itself:
+  `set-relay` refuses while relay mode is off in the bridge config, and the
+  three debug commands stay limited to bridge administrators. `set-relay` and
+  `unset-relay` show in `help` again.
+- The bot's avatar follows bridgev2's own `appservice.bot.avatar`. The bridge
+  sets the Teams logo as the bot avatar only while that key is empty, when it
+  uploads the logo (the first start, or when its cached copy
+  `mautrix-teams.icon.<hash>` in the working directory is gone). A set key, or
+  `remove`, is never overridden.
+
+### Removed
+
+- The `mute_chats_by_default` network option, which no code ever read. Configs
+  that still carry it load as before, and the config upgrade drops it.
+
+### Fixed
+
+- A Teams message holding nothing but an organisation's own emoji is no longer
+  left out of Matrix.
+- The log line for a Teams meeting going live no longer holds the starter's
+  Teams id at the info level; the id is logged at the debug level only.
+- Editing a message from Matrix no longer deletes what it carried in Teams: the
+  edit sends the message's quote, pictures and file cards again with the new
+  text and its mentions, since a Teams edit replaces the whole message. When
+  the bridge cannot send them again, it refuses the edit with a notice in the
+  room saying the message was not changed in Teams and why, and asks you to
+  edit it in Teams instead.
+- A Teams card the bridge cannot draw, such as one made of pictures, tables,
+  rich text or a hero card, no longer arrives in Matrix as an empty message. It
+  shows as a short line, "Card:" with the text it holds, then its link, or
+  "Card: open it in Teams to see it" when it holds neither.
+- Cards a message carries in its properties now show after the message's text
+  instead of being left out.
+- When the push connection to Teams stops delivering without closing, the
+  bridge now notices within about two minutes and reconnects, instead of
+  waiting until the system gives up on the connection. Before, Teams messages
+  could stop reaching Matrix with no error shown.
+- After every reconnect, the bridge catches up on the chats that changed while
+  it was away, as it already did when Teams reported lost messages. It does so
+  at most once every five minutes.
+- When Teams refused to renew the bridge's push registration, or refused it
+  when the connection was made, Teams messages stopped arriving in Matrix until
+  the bridge was restarted or the connection dropped, with nothing shown. The
+  bridge now treats a refused registration like a dead connection: it
+  reconnects, registers again and catches up on the chats that changed. While
+  the registration keeps failing, it waits longer between tries, up to five
+  minutes.
+- Every failed registration is now logged with the step that failed and the
+  status Teams answered; the answer's text is kept to the debug log.
+- Mute, raise hand, lobby admit and deny, screen sharing and hang-up in a Teams
+  call no longer fail once the call has run past the sign-in token it started
+  with. Each request to the call now takes a current token, and when Teams
+  refuses one, the bridge refreshes it once and sends the request again.
+- Messages Teams sends as rich-text objects, such as some pictures, now reach
+  Matrix as they arrive; before, only a history backfill brought them in. The
+  live path takes every message kind the backfill takes.
+- The bridge answers every call update Teams pushes with the request's ids, as
+  it already did for the call acceptance. Another Teams client reported that
+  without them Teams sends the same updates again and stops sending meeting
+  roster updates.
+- A call update from Teams is no longer written to the log at info level with
+  its subject, its join link and the names it carries; at debug the bridge
+  logs the call's ids only.
+- Backfill no longer stops early in a long chat when the history holds an
+  empty stretch, and a message edited in Teams comes in once, in its place,
+  with its newest text.
+- A reply from Matrix shows the quoted message's text in the Teams quote box
+  instead of "…", also after the reply is edited, and carries the reference to
+  the quoted message that Teams' own replies carry.
+- A mention sent from Matrix carries the person's name and the mention id in
+  the form Teams' own clients send, and mentions coming from Teams are matched
+  to the right person even when Teams lists them out of order, so an @everyone
+  or channel mention no longer shows as a mention of someone else.
+- When a Matrix user stops typing, the typing indicator in Teams clears at once
+  instead of lingering.
+- With `sync_teams_presence` on, a Teams contact's presence shows in Matrix
+  from the start instead of only after their next change, and the bridge
+  renews its presence subscriptions every 30 minutes, so presence no longer
+  goes stale while the connection stays up.
+
 ## [34.1] - 2026-12-18
 
 ### Added

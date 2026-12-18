@@ -196,6 +196,9 @@ A single admin-token can be minted with
 See `pkg/connector/example-config.yaml` for the full set of options. Notable
 knobs:
 
+- `backfill.enabled` - history backfill is mautrix-go's own setting, in the
+  main config's `backfill` section beside `max_initial_messages`, not under
+  `network`; it is off by default
 - `sync_channels`, `sync_meeting_chats`, `sync_system_threads` -
   enable/disable specific Teams thread classes at startup
 - `mark_deleted_as_edit` - keep redacted messages as `(deleted)` placeholders
