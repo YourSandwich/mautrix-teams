@@ -20,6 +20,7 @@ import (
 	"io"
 	"net/url"
 	"regexp"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -452,9 +453,9 @@ var (
 	hexColorPattern      = regexp.MustCompile(`^#[0-9a-fA-F]{6}$`)
 )
 
-// TeamsFormattingToMatrix moves what Teams formats with classes and styles to
-// where Matrix clients look: a code block's language onto its <code>, and
-// highlight and text colours onto data-mx attributes. Font sizes have none.
+// TeamsFormattingToMatrix moves a code block's language onto its <code> and
+// highlight and text colours onto data-mx attributes (font sizes have none),
+// and strips each link address the spec does not allow, keeping its text.
 func TeamsFormattingToMatrix(in string) string {
 	out := teamsCodeOpenPattern.ReplaceAllStringFunc(in, func(open string) string {
 		class := firstSubmatch(classAttrPattern, teamsCodeOpenPattern.FindStringSubmatch(open)[1])
@@ -465,7 +466,7 @@ func TeamsFormattingToMatrix(in string) string {
 		}
 		return "<pre><code>"
 	})
-	return styledSpanPattern.ReplaceAllStringFunc(out, func(span string) string {
+	out = styledSpanPattern.ReplaceAllStringFunc(out, func(span string) string {
 		sub := styledSpanPattern.FindStringSubmatch(span)
 		attrs := sub[1] + sub[3]
 		for _, decl := range strings.Split(sub[2], ";") {
@@ -482,6 +483,58 @@ func TeamsFormattingToMatrix(in string) string {
 		}
 		return "<span" + attrs + ">"
 	})
+	return keepSpecLinks(out)
+}
+
+// specLinkSchemes are the a[href] schemes the client-server spec v1.20 allows
+// (instant_messaging.md, the HTML section); a relative address has none.
+var specLinkSchemes = []string{"https", "http", "ftp", "mailto", "magnet"}
+
+// keepSpecLinks turns each <a> carrying an href the spec does not allow into a
+// bare <a>, keeping its text, and passes every other byte as it came. Raw-text
+// elements are read as markup, so no link hides in one.
+func keepSpecLinks(in string) string {
+	tok := html.NewTokenizer(strings.NewReader(in))
+	var out strings.Builder
+	out.Grow(len(in))
+	for {
+		tt := tok.Next()
+		switch tt {
+		case html.ErrorToken:
+			// The tokenizer stops only at the end; an unclosed tag there is dropped, as an HTML parser drops it.
+			return out.String()
+		case html.StartTagToken, html.SelfClosingTagToken:
+			raw := string(tok.Raw()) // TagName and TagAttr rewrite the buffer Raw points into.
+			tok.NextIsNotRawText()
+			if name, hasAttr := tok.TagName(); string(name) == "a" && hasAttr {
+				raw = specLinkTag(raw, tok)
+			}
+			out.WriteString(raw)
+		default:
+			out.Write(tok.Raw())
+		}
+	}
+}
+
+// specLinkTag is the tokenizer's current <a> tag as it may reach Matrix: a bare <a> unless its href is one the spec
+// allows. The tokenizer reads only the first of two hrefs, as HTML parsers do; a tag with more keeps only that one.
+func specLinkTag(raw string, tok *html.Tokenizer) string {
+	for more := true; more; {
+		var key, val []byte
+		key, val, more = tok.TagAttr()
+		if string(key) != "href" {
+			continue
+		}
+		href := string(val)
+		if u, err := url.Parse(href); err != nil || !slices.Contains(specLinkSchemes, u.Scheme) {
+			return "<a>"
+		}
+		if strings.Count(strings.ToLower(raw), "href") > 1 {
+			return `<a href="` + htmlpkg.EscapeString(href) + `">`
+		}
+		return raw
+	}
+	return raw
 }
 
 var (
