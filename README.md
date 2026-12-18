@@ -46,7 +46,7 @@ participant's camera shows in Element Call.
 | Videos (with transcoding)                     | yes             | yes             |
 | Voice messages                                | yes             | yes             |
 | AMS file attachments (chat-service hosted)    | -               | yes             |
-| SharePoint/OneDrive file attachments          | chats only      | yes             |
+| SharePoint/OneDrive file attachments          | yes             | yes             |
 | Media captions                                | yes             | yes             |
 | Typing indicators                             | yes             | yes             |
 | Read receipts                                 | yes             | -               |
@@ -313,11 +313,6 @@ Graph v1.0 description, regenerated with
   `<hex>_<name>` keys, but Teams's renderer only draws bubble graphics for
   emoji that exist in its own catalog. Anything outside the catalog shows as
   the raw hex on the Teams side.
-- **Files in channels**: files sent from Matrix to a chat are stored in the
-  sender's OneDrive "Microsoft Teams Chat Files" folder and shared with the
-  chat's members, as Teams does. Channels keep their files in the team's
-  SharePoint site instead, which the bridge doesn't upload to yet, so a file
-  sent to a channel portal is refused with a notice.
 - **Ghost ids of non-work accounts**: consumer and Skype users get ghost ids
   with `:` replaced by `_`, so a Skype name that itself contains `_` can't be
   mapped back. Work accounts (`8:orgid:`) are unaffected.

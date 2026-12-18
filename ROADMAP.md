@@ -41,7 +41,7 @@ Realtime events flow in both directions; the bridge sends and receives.
 
 - [x] Send message (`POST /messages`) with `RichText/Html` or `Text`.
 - [x] Edit message (`PUT /messages/{id}`).
-- [x] Soft delete (`POST /messages/{id}/softdelete`).
+- [x] Delete message (`DELETE /messages/{id}`).
 - [x] Typing indicator (`POST /messages` with `Control/Typing`).
 - [x] Consumption horizon read marker.
 - [x] Reactions add / remove.
