@@ -23,6 +23,7 @@ import (
 	"path/filepath"
 	"slices"
 	"strconv"
+	"strings"
 	"testing"
 	"time"
 
@@ -124,6 +125,26 @@ func TestChannelGroupID(t *testing.T) {
 	} {
 		if got := channelGroupID(teams, channel); got != want {
 			t.Errorf("channelGroupID(%q) = %q, want %q", channel, got, want)
+		}
+	}
+}
+
+func TestMatrixFileGoesToTheChatsOrTheChannelsStore(t *testing.T) {
+	srv := httptest.NewServer(http.NotFoundHandler())
+	t.Cleanup(srv.Close)
+	teams, err := msteams.NewClient(msteams.ClientConfig{UserMRI: "8:orgid:00000000-0000-0000-0000-00000000000b", SkypeToken: "skype-value",
+		AuthToken: "aad-access", RefreshToken: "refresh", Transport: toFake{srv.Listener.Addr().String()}, Logger: zerolog.Nop()})
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = teams.Close() })
+	client := &TeamsClient{Client: teams}
+	for _, tc := range []struct{ thread, step string }{
+		{"19:0123456789abcdef0123456789abcdef@thread.v2", "upload to onedrive: "},
+		{"19:0123456789abcdef0123456789abcdef@thread.tacv2", "find the channel's team: "},
+	} {
+		if _, err := client.uploadFile(context.Background(), tc.thread, "a.zip", []byte("zip")); err == nil || !strings.HasPrefix(err.Error(), tc.step) {
+			t.Errorf("file to %s: error %v, want one from the step %q", tc.thread, err, tc.step)
 		}
 	}
 }

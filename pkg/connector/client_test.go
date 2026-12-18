@@ -43,6 +43,7 @@ import (
 	"maunium.net/go/mautrix/bridgev2/status"
 
 	"go.mau.fi/mautrix-teams/pkg/msteams"
+	"go.mau.fi/mautrix-teams/pkg/teamsid"
 )
 
 var (
@@ -475,5 +476,43 @@ func TestConnectStoresTheTenantName(t *testing.T) {
 	}
 	if got := stored.Metadata.(*UserLoginMetadata).TenantName; got != "Example Org" {
 		t.Errorf("stored tenant name %q after connecting, want Example Org", got)
+	}
+}
+
+func TestLoginBuildsTheStoredIDShapes(t *testing.T) {
+	const work = "8:orgid:00000000-0000-0000-0000-00000000000a"
+	if got := workMRI("00000000-0000-0000-0000-00000000000a"); got != work {
+		t.Errorf("work login ID %s, want %s", got, work)
+	}
+	for _, tc := range []struct{ skypeID, want string }{
+		{"live:.cid.0123456789abcdef", "8:live:.cid.0123456789abcdef"},
+		{"jane.doe", "8:jane.doe"},
+	} {
+		if got, err := personalMRI(tc.skypeID); err != nil || got != tc.want {
+			t.Errorf("personal login ID %s (error %v), want %s", got, err, tc.want)
+		}
+	}
+	for _, skypeID := range []string{"", "orgid:00000000-0000-0000-0000-00000000000a"} {
+		if got, err := personalMRI(skypeID); err == nil {
+			t.Errorf("personal login ID %s from skype id %q, want a refusal", got, skypeID)
+		}
+	}
+}
+
+func TestReconnectKeepsTheLoginsAccountKind(t *testing.T) {
+	for _, tc := range []struct {
+		mri      string
+		personal bool
+	}{
+		{"8:orgid:00000000-0000-0000-0000-00000000000a", false},
+		{"8:live:.cid.0123456789abcdef", true},
+		{"8:jane.doe", true},
+	} {
+		login := &bridgev2.UserLogin{UserLogin: &database.UserLogin{
+			ID: teamsid.MakeUserLoginID(tc.mri), Metadata: &UserLoginMetadata{UserMRI: tc.mri},
+		}}
+		if got := clientConfig(login).Personal; got != tc.personal {
+			t.Errorf("login %s reconnects as personal %v, want %v", tc.mri, got, tc.personal)
+		}
 	}
 }

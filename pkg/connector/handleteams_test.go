@@ -473,3 +473,47 @@ func TestReactionQueueFullDrops(t *testing.T) {
 		t.Errorf("%d drop warnings, want 1:\n%s", n, logs.String())
 	}
 }
+
+func TestPastedImageTriesItsFullSizeViewFirst(t *testing.T) {
+	const views = "/v1/objects/0-weu-d1-0123456789abcdef0123456789abcdef/views/"
+	body := `<p><img itemtype="http://schema.skype.com/AMSImage" src="https://eu-api.asm.skype.com` + views + `imgo" alt="pasted"></p>`
+	for _, tc := range []struct {
+		fullSize          int
+		want              string
+		fullAsks, srcAsks int32
+	}{
+		{http.StatusOK, "image/png", 1, 0},
+		{http.StatusBadRequest, "image/jpeg", 1, 1},
+	} {
+		var fullAsks, srcAsks atomic.Int32
+		srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			switch r.URL.Path {
+			case views + "imgpsh_fullsize":
+				fullAsks.Add(1)
+				w.Header().Set("Content-Type", "image/png")
+				w.WriteHeader(tc.fullSize)
+			case views + "imgo":
+				srcAsks.Add(1)
+				w.Header().Set("Content-Type", "image/jpeg")
+			default:
+				w.WriteHeader(http.StatusNotFound)
+			}
+		}))
+		t.Cleanup(srv.Close)
+		teams, err := msteams.NewClient(msteams.ClientConfig{UserMRI: "8:orgid:00000000-0000-0000-0000-00000000000b", SkypeToken: "skype-value",
+			Transport: toFake{srv.Listener.Addr().String()}, Logger: zerolog.Nop()})
+		if err != nil {
+			t.Fatal(err)
+		}
+		t.Cleanup(func() { _ = teams.Close() })
+		parts := (&TeamsClient{Client: teams}).convertAttachments(context.Background(), &emojiBot{}, body)
+		got := ""
+		if len(parts) == 1 && parts[0].Content.Info != nil {
+			got = parts[0].Content.Info.MimeType
+		}
+		if got != tc.want || fullAsks.Load() != tc.fullAsks || srcAsks.Load() != tc.srcAsks {
+			t.Errorf("full-size view answering %d: %d parts, image type %q after %d full-size and %d src requests, want one %s image after %d and %d",
+				tc.fullSize, len(parts), got, fullAsks.Load(), srcAsks.Load(), tc.want, tc.fullAsks, tc.srcAsks)
+		}
+	}
+}

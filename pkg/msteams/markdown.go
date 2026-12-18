@@ -94,15 +94,16 @@ func originalImageURL(src string) string {
 	if err != nil || u.Scheme != "https" || !hasAMSHostSuffix(u.Hostname()) {
 		return ""
 	}
-	i := strings.Index(u.Path, "/v1/objects/")
+	escaped := u.EscapedPath()
+	i := strings.Index(escaped, "/v1/objects/")
 	if i < 0 {
 		return ""
 	}
-	id, _, _ := strings.Cut(u.Path[i+len("/v1/objects/"):], "/")
+	id, _, _ := strings.Cut(escaped[i+len("/v1/objects/"):], "/")
 	if id == "" {
 		return ""
 	}
-	original := "https://" + u.Host + u.Path[:i] + "/v1/objects/" + id + "/views/imgpsh_fullsize"
+	original := "https://" + u.Host + escaped[:i] + "/v1/objects/" + id + "/views/imgpsh_fullsize"
 	if original == src {
 		return ""
 	}

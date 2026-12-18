@@ -72,6 +72,23 @@ var (
 )
 
 func (tc *TeamsConnector) LoadUserLogin(ctx context.Context, login *bridgev2.UserLogin) error {
+	cfg := clientConfig(login)
+	client, err := msteams.NewClient(cfg)
+	if err != nil {
+		return fmt.Errorf("new teams client: %w", err)
+	}
+	login.Client = &TeamsClient{
+		Main:      tc,
+		UserLogin: login,
+		Client:    client,
+		UserMRI:   cfg.UserMRI,
+		reactions: make(chan msteams.Event, reactionQueueSize),
+	}
+	return nil
+}
+
+// clientConfig is the Teams client config a stored login reconnects with.
+func clientConfig(login *bridgev2.UserLogin) msteams.ClientConfig {
 	meta := login.Metadata.(*UserLoginMetadata)
 	cfg := msteams.ClientConfig{
 		Personal:          accountKind(login.ID) == "personal",
@@ -86,18 +103,7 @@ func (tc *TeamsConnector) LoadUserLogin(ctx context.Context, login *bridgev2.Use
 	if meta.ChatSvcBase != "" {
 		cfg.Endpoints.ChatSvcBase = meta.ChatSvcBase
 	}
-	client, err := msteams.NewClient(cfg)
-	if err != nil {
-		return fmt.Errorf("new teams client: %w", err)
-	}
-	login.Client = &TeamsClient{
-		Main:      tc,
-		UserLogin: login,
-		Client:    client,
-		UserMRI:   meta.UserMRI,
-		reactions: make(chan msteams.Event, reactionQueueSize),
-	}
-	return nil
+	return cfg
 }
 
 func (t *TeamsClient) Connect(_ context.Context) {

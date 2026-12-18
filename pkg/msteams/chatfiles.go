@@ -30,6 +30,9 @@ import (
 
 const chatFilesFolder = "Microsoft Teams Chat Files"
 
+// maxBearerAnswer bounds the Graph and SharePoint JSON answers, metadata of a few KiB.
+const maxBearerAnswer = 4 << 20
+
 // ChatFile is a file posted as a file card, from the sender's OneDrive in chats or a channel's SharePoint folder.
 type ChatFile struct {
 	Name     string
@@ -165,6 +168,9 @@ func (c *Client) UploadChannelFile(ctx context.Context, groupID, channelID, name
 	if err := c.bearerJSON(ctx, "PUT", uploadURL, token, bytes.NewReader(data), "application/octet-stream", &uploaded); err != nil {
 		return nil, fmt.Errorf("upload: %w", err)
 	}
+	if uploaded.ID == "" {
+		return nil, errors.New("upload: no item id in the answer")
+	}
 	// Graph leaves sharepointIds out of the upload's answer unless selected.
 	var item struct {
 		Name          string `json:"name"`
@@ -177,6 +183,9 @@ func (c *Client) UploadChannelFile(ctx context.Context, groupID, channelID, name
 	}
 	if err := c.bearerJSON(ctx, "GET", items+url.PathEscape(uploaded.ID)+"?$select=name,webUrl,sharepointIds", token, nil, "", &item); err != nil {
 		return nil, fmt.Errorf("read the uploaded file: %w", err)
+	}
+	if item.WebURL == "" || item.SharepointIDs.ListItemUniqueID == "" || item.SharepointIDs.SiteID == "" || item.SharepointIDs.SiteURL == "" {
+		return nil, errors.New("read the uploaded file: no url or sharepoint ids for its file card")
 	}
 	return &ChatFile{
 		Name:      item.Name,
@@ -272,7 +281,11 @@ func (c *Client) doBearerJSON(req *http.Request, out any) error {
 	if out == nil {
 		return nil
 	}
-	return json.NewDecoder(resp.Body).Decode(out)
+	data, err := readAtMost(resp.Body, maxBearerAnswer)
+	if err != nil {
+		return fmt.Errorf("%s %s: %w", req.Method, req.URL.Path, err)
+	}
+	return json.Unmarshal(data, out)
 }
 
 // OneDrive rejects these characters in file names.

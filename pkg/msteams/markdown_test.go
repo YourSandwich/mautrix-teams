@@ -215,6 +215,8 @@ func TestOriginalImageURL(t *testing.T) {
 		{obj, obj + "/views/imgpsh_fullsize"},
 		{obj + "/", obj + "/views/imgpsh_fullsize"},
 		{obj + "/views/imgpsh_fullsize", ""},
+		{obj + "%3Fx/views/imgo", obj + "%3Fx/views/imgpsh_fullsize"},
+		{obj + "%2Fx/views/imgo", obj + "%2Fx/views/imgpsh_fullsize"},
 		{"https://statics.teams.cdn.office.net/evergreen-assets/x.png", ""},
 		{"https://cdn.example/v1/objects/x/views/imgo", ""},
 		{"https://cdn.example/image?next=/v1/objects/0-x/views/imgo", ""},

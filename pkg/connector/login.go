@@ -25,6 +25,7 @@ import (
 
 	"maunium.net/go/mautrix/bridgev2"
 	"maunium.net/go/mautrix/bridgev2/database"
+	"maunium.net/go/mautrix/bridgev2/networkid"
 
 	"go.mau.fi/mautrix-teams/pkg/msteams"
 	"go.mau.fi/mautrix-teams/pkg/teamsid"
@@ -177,7 +178,7 @@ func (l *TeamsDeviceCodeLogin) Wait(ctx context.Context) (*bridgev2.LoginStep, e
 	// A personal account's MRI comes from the authz response below.
 	mri := ""
 	if !l.personal {
-		mri = "8:orgid:" + claims.ObjectID
+		mri = workMRI(claims.ObjectID)
 	}
 
 	client, err := msteams.NewClient(msteams.ClientConfig{
@@ -197,15 +198,15 @@ func (l *TeamsDeviceCodeLogin) Wait(ctx context.Context) (*bridgev2.LoginStep, e
 	}
 	_, skype := client.SnapshotTokens()
 	chatSvc := client.ChatSvcBase()
-	if l.personal {
-		mri = "8:" + client.SkypeID()
-	}
+	skypeID := client.SkypeID()
 	_ = client.Close()
 	if skype == nil || skype.Value == "" {
 		return nil, fmt.Errorf("authz returned no skype token")
 	}
-	if mri == "8:" {
-		return nil, fmt.Errorf("authz named no skype id for the personal account")
+	if l.personal {
+		if mri, err = personalMRI(skypeID); err != nil {
+			return nil, err
+		}
 	}
 	remoteName := mri
 	for _, c := range []string{claims.DisplayName, claims.UPN, claims.PreferredUN, claims.Email} {
@@ -246,4 +247,28 @@ func (l *TeamsDeviceCodeLogin) Wait(ctx context.Context) (*bridgev2.LoginStep, e
 			UserLogin:   ul,
 		},
 	}, nil
+}
+
+// workMRI and personalMRI build a login's ID; accountKind reads the kind back from it.
+func workMRI(objectID string) string {
+	return "8:orgid:" + objectID
+}
+
+// personalMRI refuses a Skype ID that accountKind would read as a work login's.
+func personalMRI(skypeID string) (string, error) {
+	switch {
+	case skypeID == "":
+		return "", fmt.Errorf("authz named no skype id for the personal account")
+	case strings.HasPrefix(skypeID, "orgid:"):
+		return "", fmt.Errorf("authz named a work account's id for the personal account")
+	}
+	return "8:" + skypeID, nil
+}
+
+// accountKind is the inverse of workMRI and personalMRI: only work login IDs start with "8:orgid:".
+func accountKind(id networkid.UserLoginID) string {
+	if strings.HasPrefix(string(id), "8:orgid:") {
+		return "work"
+	}
+	return "personal"
 }

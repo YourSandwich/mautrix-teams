@@ -35,7 +35,6 @@ import (
 	"maunium.net/go/mautrix/bridgev2"
 	"maunium.net/go/mautrix/bridgev2/commands"
 	"maunium.net/go/mautrix/bridgev2/matrix"
-	"maunium.net/go/mautrix/bridgev2/networkid"
 	"maunium.net/go/mautrix/event"
 	"maunium.net/go/mautrix/id"
 )
@@ -161,15 +160,6 @@ func commandLogin(ce *commands.Event) (*bridgev2.UserLogin, error) {
 		return work, nil
 	}
 	return ce.User.GetDefaultLogin(), nil
-}
-
-// accountKind tells personal Microsoft accounts from work or school accounts
-// by their Teams id.
-func accountKind(id networkid.UserLoginID) string {
-	if strings.HasPrefix(string(id), "8:live:") {
-		return "personal"
-	}
-	return "work"
 }
 
 func (tc *TeamsConnector) Start(ctx context.Context) error {
