@@ -66,7 +66,7 @@ func TestListCalendar(t *testing.T) {
 	meeting := events[0]
 	if meeting.Subject != "Weekly sync" || meeting.ThreadID != "19:meeting_abc@thread.v2" || meeting.Cancelled ||
 		!meeting.Start.Equal(time.Date(2026, 9, 28, 8, 0, 0, 0, time.UTC)) || meeting.UTCOffset != 2*time.Hour ||
-		meeting.JoinURL == "" || meeting.Organizer != "Sam Sample" {
+		meeting.JoinURL == "" || meeting.Organizer != "Sam Sample" || meeting.ObjectID != "AAMk1" {
 		t.Errorf("meeting = %+v", meeting)
 	}
 	if !events[1].Cancelled || events[1].ThreadID != "" || events[1].Organizer != "" {

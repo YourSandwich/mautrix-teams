@@ -40,49 +40,85 @@ const (
 var upcomingRetries = []time.Duration{2 * time.Minute, 10 * time.Minute}
 
 func (t *TeamsClient) upcomingMeetingsLoop(ctx context.Context) {
-	upcomingLoop(ctx, t.Client.CalendarChanged(), t.noticesSet, time.After, t.calendarPass)
+	upcomingLoop(ctx, t.Client.CalendarChanged(), t.noticesSet, time.Now, time.After, func(ctx context.Context, read bool) (bool, time.Time) {
+		return t.calendarPass(ctx, read, time.Now())
+	})
 }
 
-// The first pass waits for the startup sync to create new meeting rooms.
-func upcomingLoop(ctx context.Context, changed, set <-chan struct{}, after func(time.Duration) <-chan time.Time, sync func(context.Context) bool) {
-	wait, failed := time.Minute, 0
+// The first read waits for the startup sync to create new meeting rooms. Between
+// reads the loop wakes when a notice is due, and that pass works from the last
+// read alone; a pass reports whether its read succeeded and when a notice is due.
+func upcomingLoop(ctx context.Context, changed, set <-chan struct{}, now func() time.Time,
+	after func(time.Duration) <-chan time.Time, pass func(ctx context.Context, read bool) (bool, time.Time)) {
+	nextRead, failed := now().Add(time.Minute), 0
+	var due time.Time
 	for {
+		read, wake := true, nextRead
+		if !due.IsZero() && due.Before(nextRead) {
+			read, wake = false, due
+		}
 		select {
 		case <-ctx.Done():
 			return
-		case <-after(wait):
+		case <-after(wake.Sub(now())):
 		case <-changed:
+			read = true
 		case <-set:
+			read = true
 		}
-		wait = time.Hour
-		if sync(ctx) {
+		ok, next := pass(ctx, read)
+		due = next
+		if !read {
+			continue
+		}
+		wait := time.Hour
+		if ok {
 			failed = 0
 		} else if failed < len(upcomingRetries) {
 			wait = upcomingRetries[failed]
 			failed++
 		}
+		nextRead = now().Add(wait)
 	}
 }
 
-// calendarPass reads the calendar once for every calendar notice that is on for
-// this login, and reads nothing while none is.
-func (t *TeamsClient) calendarPass(ctx context.Context) bool {
-	upcoming, agenda := t.Main.Config.Calls.UpcomingMeetings, t.agendaWanted(ctx)
-	if !upcoming && !agenda {
-		return true
+// calendarRead is the last calendar read, which the passes between reads work
+// from; only the calendar loop's goroutine touches it.
+type calendarRead struct {
+	events []msteams.CalendarEvent
+	gap    time.Time
+}
+
+// calendarPass serves every calendar notice that is on for this login from one
+// read, reads nothing while none is on, and returns when a notice is next due.
+func (t *TeamsClient) calendarPass(ctx context.Context, read bool, now time.Time) (bool, time.Time) {
+	upcoming := t.Main.Config.Calls.UpcomingMeetings
+	agenda, lead := t.noticesWanted(ctx)
+	if !upcoming && !agenda && lead == 0 {
+		t.lastRead = nil
+		return true, time.Time{}
 	}
-	now := time.Now()
-	events, gap, ok := fetchUpcoming(ctx, t.Client.ListCalendar, now, dayByDayBound)
-	if !ok {
-		return false
+	if read || t.lastRead == nil {
+		events, gap, ok := fetchUpcoming(ctx, t.Client.ListCalendar, now, dayByDayBound)
+		if !ok {
+			return false, time.Time{}
+		}
+		t.lastRead = &calendarRead{events: events, gap: gap}
+		if upcoming {
+			t.updateUpcomingNotices(ctx, events, gap, now)
+		}
 	}
-	if upcoming {
-		t.updateUpcomingNotices(ctx, events, gap, now)
-	}
+	var due time.Time
 	if agenda {
-		t.syncAgenda(ctx, events, gap, now)
+		t.syncAgenda(ctx, t.lastRead.events, t.lastRead.gap, now)
+		due = midnight(now.In(agendaZone(t.lastRead.events, now))).AddDate(0, 0, 1)
 	}
-	return true
+	if lead > 0 {
+		if next := t.sendReminders(ctx, t.lastRead.events, now, lead); !next.IsZero() && (due.IsZero() || next.Before(due)) {
+			due = next
+		}
+	}
+	return true, due
 }
 
 func (t *TeamsClient) updateUpcomingNotices(ctx context.Context, events []msteams.CalendarEvent, gap, now time.Time) {

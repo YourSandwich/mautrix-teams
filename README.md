@@ -74,6 +74,7 @@ participant's camera shows in Element Call.
 | Each Teams voice on its own tile (meetings)   | -               | experimental    |
 | Upcoming meeting notice (opt-in)              | -               | yes             |
 | Today's and tomorrow's agenda (opt-in)        | -               | yes             |
+| Meeting reminders (opt-in)                    | -               | yes             |
 | Meeting transcripts (after the meeting)       | -               | yes             |
 | Join any meeting by link or code              | yes             | -               |
 | Create a meeting to invite people to          | yes             | -               |
@@ -211,6 +212,13 @@ knobs:
   changes its own with `meeting-notices agenda on` or `off`. A Teams meeting
   shows its title and organiser, any other event its time and "Busy"; a
   meeting moved without a Teams push shows at the next hourly calendar read
+- `calls.meeting_reminder_minutes` - remind you this many minutes (1-60)
+  before each Teams meeting, in its chat's room when that room is yours alone,
+  else in your room with the bot (0, the default, is off). Each login sets its
+  own with `meeting-notices reminder <minutes>` or `reminder off`. A reminder
+  whose meeting has started is not posted; if the homeserver forgot the send
+  across a restart (Synapse keeps it 30 to 60 minutes), it may come twice. A
+  reminder can be missed while the Teams calendar cannot be read
 
 ## Calls with Element Call
 

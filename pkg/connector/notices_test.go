@@ -42,12 +42,18 @@ type agendaBot struct {
 	bridgev2.MatrixAPI
 	rooms []id.RoomID
 	sent  []*event.MessageEventContent
+	txns  []string
 	pins  [][]id.EventID
 }
 
-func (b *agendaBot) SendMessage(_ context.Context, roomID id.RoomID, _ event.Type, content *event.Content, _ *bridgev2.MatrixSendExtra) (*mautrix.RespSendEvent, error) {
+func (b *agendaBot) SendMessage(_ context.Context, roomID id.RoomID, _ event.Type, content *event.Content, extra *bridgev2.MatrixSendExtra) (*mautrix.RespSendEvent, error) {
 	b.rooms = append(b.rooms, roomID)
 	b.sent = append(b.sent, content.Parsed.(*event.MessageEventContent))
+	txn := ""
+	if extra != nil {
+		txn = extra.TransactionID
+	}
+	b.txns = append(b.txns, txn)
 	return &mautrix.RespSendEvent{EventID: id.EventID(fmt.Sprintf("$agenda%d", len(b.sent)))}, nil
 }
 
@@ -274,19 +280,27 @@ func TestCalendarPassReadsNothingWhileAllNoticesAreOff(t *testing.T) {
 	tc, bot := newNoticesConnector(t)
 	calendar, requests := calendarServer(t, http.StatusOK)
 	client := newNoticesClient(tc, "login", calendar)
-	if ok := client.calendarPass(ctx); !ok || requests.Load() != 0 {
-		t.Errorf("all off: ok %v, %d requests; want no read", ok, requests.Load())
+	if ok, due := client.calendarPass(ctx, true, agendaNow); !ok || !due.IsZero() || requests.Load() != 0 {
+		t.Errorf("all off: ok %v, due %v, %d requests; want no read", ok, due, requests.Load())
 	}
 	client.meetingNoticesCommand(ctx, "agenda on")
-	if ok := client.calendarPass(ctx); !ok || requests.Load() != 1 || len(bot.sent) != 1 {
+	ok, due := client.calendarPass(ctx, true, agendaNow)
+	if !ok || requests.Load() != 1 || len(bot.sent) != 1 {
 		t.Errorf("agenda on: ok %v, %d requests, %d sent; want one read and the agenda", ok, requests.Load(), len(bot.sent))
+	}
+	if !due.Equal(midnight(due)) || !due.After(agendaNow) || due.Sub(agendaNow) > calendarDay {
+		t.Errorf("due %v; want the next midnight", due)
+	}
+	client.calendarPass(ctx, false, due)
+	if requests.Load() != 1 || len(bot.sent) != 2 || bot.sent[1].RelatesTo == nil {
+		t.Errorf("at midnight: %d requests, %d sent; want the agenda edited from the last read", requests.Load(), len(bot.sent))
 	}
 }
 
 func TestCalendarPassLeavesMeetingRoomsAloneWithUpcomingOff(t *testing.T) {
 	client, bot, br := newMeetingsTestClient(t, http.StatusOK)
 	client.Main.Config.Calls.UpcomingMeetings, client.Main.Config.Calls.MeetingAgenda = false, true
-	if ok := client.calendarPass(context.Background()); !ok || len(bot.sent) != 0 {
+	if ok, _ := client.calendarPass(context.Background(), true, time.Now()); !ok || len(bot.sent) != 0 {
 		t.Errorf("ok %v, notices sent to %v; want the meeting rooms left alone", ok, bot.sent)
 	}
 	for day := range meetingRooms {
@@ -301,10 +315,16 @@ func TestMeetingNoticesCommandChangesThisLoginAlone(t *testing.T) {
 	tc, bot := newNoticesConnector(t)
 	client, other := newNoticesClient(tc, "login", nil), newNoticesClient(tc, "other", nil)
 	for _, step := range []struct{ args, want string }{
-		{"", "Agenda: off (the bridge's default)."},
-		{"Agenda ON", "Agenda: on (set for this login)."},
-		{"agenda maybe", "Usage: `$cmdprefix meeting-notices [agenda on | agenda off]`"},
-		{"", "Agenda: on (set for this login)."},
+		{"", "Agenda: off (the bridge's default). Reminders: off (the bridge's default)."},
+		{"Agenda ON", "Agenda: on (set for this login). Reminders: off (the bridge's default)."},
+		{"agenda maybe", meetingNoticesUsage},
+		{"reminder 0", meetingNoticesUsage},
+		{"reminder 61", meetingNoticesUsage},
+		{"reminder soon", meetingNoticesUsage},
+		{"reminder 5", "Agenda: on (set for this login). Reminders: 5 minutes before each Teams meeting (set for this login)."},
+		{"reminder off", "Agenda: on (set for this login). Reminders: off (set for this login)."},
+		{"reminder 60", "Agenda: on (set for this login). Reminders: 60 minutes before each Teams meeting (set for this login)."},
+		{"", "Agenda: on (set for this login). Reminders: 60 minutes before each Teams meeting (set for this login)."},
 	} {
 		if got := client.meetingNoticesCommand(ctx, step.args); got != step.want {
 			t.Errorf("%q: %q, want %q", step.args, got, step.want)
@@ -313,11 +333,11 @@ func TestMeetingNoticesCommandChangesThisLoginAlone(t *testing.T) {
 	if len(client.noticesSet) != 1 {
 		t.Error("turning the agenda on did not wake the calendar loop")
 	}
-	if got := other.meetingNoticesCommand(ctx, ""); got != "Agenda: off (the bridge's default)." {
+	if got := other.meetingNoticesCommand(ctx, ""); got != "Agenda: off (the bridge's default). Reminders: off (the bridge's default)." {
 		t.Errorf("the other login: %q", got)
 	}
 	client.syncAgenda(ctx, agendaEvents(), time.Time{}, agendaNow)
-	if got := client.meetingNoticesCommand(ctx, "agenda off"); got != "Agenda: off (set for this login)." {
+	if got := client.meetingNoticesCommand(ctx, "agenda off"); !strings.HasPrefix(got, "Agenda: off (set for this login).") {
 		t.Errorf("agenda off: %q", got)
 	}
 	if len(bot.pins) != 2 || len(bot.pins[1]) != 0 {
@@ -327,8 +347,8 @@ func TestMeetingNoticesCommandChangesThisLoginAlone(t *testing.T) {
 	if len(bot.sent) != 1 {
 		t.Errorf("sent %d agendas; want none after it was turned off", len(bot.sent))
 	}
-	tc.Config.Calls.MeetingAgenda = true
-	if got := other.meetingNoticesCommand(ctx, ""); got != "Agenda: on (the bridge's default)." {
+	tc.Config.Calls.MeetingAgenda, tc.Config.Calls.MeetingReminderMinutes = true, 10
+	if got := other.meetingNoticesCommand(ctx, ""); got != "Agenda: on (the bridge's default). Reminders: 10 minutes before each Teams meeting (the bridge's default)." {
 		t.Errorf("the other login with the default on: %q", got)
 	}
 }
@@ -345,8 +365,8 @@ func TestMeetingNoticesRecordVersion(t *testing.T) {
 		if got := client.meetingNoticesCommand(ctx, "agenda on"); !strings.Contains(got, want) {
 			t.Errorf("record %s: %q, want it refused (%s)", raw, got, want)
 		}
-		if client.agendaWanted(ctx) {
-			t.Errorf("record %s: the agenda counts as on", raw)
+		if agenda, lead := client.noticesWanted(ctx); agenda || lead != 0 {
+			t.Errorf("record %s: agenda %v, reminder lead %v; want both off", raw, agenda, lead)
 		}
 	}
 }
@@ -358,9 +378,9 @@ func TestUpcomingLoopWakesWhenANoticeIsSet(t *testing.T) {
 	done := make(chan struct{})
 	go func() {
 		defer close(done)
-		upcomingLoop(ctx, nil, set, never, func(context.Context) bool {
+		upcomingLoop(ctx, nil, set, time.Now, never, func(context.Context, bool) (bool, time.Time) {
 			passed <- struct{}{}
-			return true
+			return true, time.Time{}
 		})
 	}()
 	set <- struct{}{}

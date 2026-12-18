@@ -281,7 +281,7 @@ func noticeChanged(t *testing.T, br *bridgev2.Bridge, day string) bool {
 
 func TestSyncUpcomingMeetingsKeepsNoticesBehindAGap(t *testing.T) {
 	client, bot, br := newMeetingsTestClient(t, http.StatusInternalServerError, 2)
-	if !client.calendarPass(context.Background()) {
+	if ok, _ := client.calendarPass(context.Background(), true, time.Now()); !ok {
 		t.Error("a pass with 13 days answered reports nothing fetched")
 	}
 	if len(bot.sent) != 1 || bot.sent[0] != meetingRooms["d1"] {
@@ -296,7 +296,7 @@ func TestSyncUpcomingMeetingsKeepsNoticesBehindAGap(t *testing.T) {
 
 func TestSyncUpcomingMeetingsChangesNothingWhenNoDayAnswers(t *testing.T) {
 	client, bot, br := newMeetingsTestClient(t, http.StatusInternalServerError, 0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13)
-	if client.calendarPass(context.Background()) {
+	if ok, _ := client.calendarPass(context.Background(), true, time.Now()); ok {
 		t.Error("a pass with no day answered reports the calendar fetched")
 	}
 	if len(bot.sent) != 0 {
@@ -318,14 +318,17 @@ func TestUpcomingLoopRetriesSoonerAfterFailedPasses(t *testing.T) {
 	}
 	results := []bool{false, false, false, true, false}
 	passes := 0
-	sync := func(context.Context) bool {
+	sync := func(_ context.Context, read bool) (bool, time.Time) {
 		passes++
-		return results[passes-1]
+		if !read {
+			t.Errorf("pass %d works from the last read; every wake here is a read", passes)
+		}
+		return results[passes-1], time.Time{}
 	}
 	done := make(chan struct{})
 	go func() {
 		defer close(done)
-		upcomingLoop(ctx, changed, nil, after, sync)
+		upcomingLoop(ctx, changed, nil, func() time.Time { return calendarNow }, after, sync)
 	}()
 	want := []time.Duration{time.Minute, 2 * time.Minute, 10 * time.Minute, time.Hour, time.Hour, 2 * time.Minute}
 	for i, w := range want {

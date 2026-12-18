@@ -113,13 +113,15 @@ func (p PresenceConfig) SendReadReceipts() bool {
 }
 
 type CallsConfig struct {
-	STUNServer         string `yaml:"stun_server"`
-	UpcomingMeetings   bool   `yaml:"upcoming_meetings"`
-	MeetingAgenda      bool   `yaml:"meeting_agenda"`
-	MeetingTranscripts *bool  `yaml:"meeting_transcripts"`
-	ElementCall        bool   `yaml:"element_call"`
-	Video              bool   `yaml:"video"`
-	MirrorCamera       bool   `yaml:"mirror_camera"`
+	STUNServer       string `yaml:"stun_server"`
+	UpcomingMeetings bool   `yaml:"upcoming_meetings"`
+	MeetingAgenda    bool   `yaml:"meeting_agenda"`
+	// Minutes before a Teams meeting its reminder is due; 0 is off.
+	MeetingReminderMinutes int   `yaml:"meeting_reminder_minutes"`
+	MeetingTranscripts     *bool `yaml:"meeting_transcripts"`
+	ElementCall            bool  `yaml:"element_call"`
+	Video                  bool  `yaml:"video"`
+	MirrorCamera           bool  `yaml:"mirror_camera"`
 }
 
 // PostTranscripts reports whether the transcript of a meeting Teams
@@ -237,6 +239,7 @@ func upgradeConfig(helper up.Helper) {
 	helper.Copy(up.Str, "calls", "stun_server")
 	helper.Copy(up.Bool, "calls", "upcoming_meetings")
 	helper.Copy(up.Bool, "calls", "meeting_agenda")
+	helper.Copy(up.Int, "calls", "meeting_reminder_minutes")
 	helper.Copy(up.Bool, "calls", "meeting_transcripts")
 	helper.Copy(up.Bool, "calls", "element_call")
 	helper.Copy(up.Bool, "calls", "video")

@@ -90,6 +90,10 @@ calls:
     # the bridge bot. Each login can change this for itself with the
     # meeting-notices command.
     meeting_agenda: false
+    # Remind you this many minutes (1-60) before a Teams meeting starts, in its
+    # chat's room, or your room with the bot when that chat isn't yours alone.
+    # 0 is off; each login can change it with the meeting-notices command.
+    meeting_reminder_minutes: 0
     # Post the transcript of a meeting Teams transcribed to its room once the
     # meeting ends, in a thread under the notice that the call ended.
     meeting_transcripts: true

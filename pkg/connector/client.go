@@ -71,6 +71,7 @@ type TeamsClient struct {
 	// loop when the meeting-notices command changes it.
 	noticesLock sync.Mutex
 	noticesSet  chan struct{}
+	lastRead    *calendarRead
 }
 
 var (

@@ -24,6 +24,7 @@ import (
 	"fmt"
 	"html"
 	"slices"
+	"strconv"
 	"strings"
 	"time"
 	"unicode"
@@ -45,10 +46,13 @@ const meetingNoticesVersion = 1
 type meetingNotices struct {
 	Version int `json:"v"`
 	// nil follows the bridge's config.
-	Agenda       *bool      `json:"agenda,omitempty"`
-	AgendaRoom   id.RoomID  `json:"agenda_room,omitempty"`
-	AgendaNotice id.EventID `json:"agenda_notice,omitempty"`
-	AgendaText   string     `json:"agenda_text,omitempty"`
+	Agenda          *bool      `json:"agenda,omitempty"`
+	ReminderMinutes *int       `json:"reminder_minutes,omitempty"`
+	AgendaRoom      id.RoomID  `json:"agenda_room,omitempty"`
+	AgendaNotice    id.EventID `json:"agenda_notice,omitempty"`
+	AgendaText      string     `json:"agenda_text,omitempty"`
+	// The reminders sent, by reminderKey, to the start time they were for.
+	Sent map[string]int64 `json:"sent,omitempty"`
 }
 
 func (t *TeamsClient) meetingNoticesKey() database.Key {
@@ -90,15 +94,29 @@ func (t *TeamsClient) agendaOn(n *meetingNotices) bool {
 	return t.Main.Config.Calls.MeetingAgenda
 }
 
-func (t *TeamsClient) agendaWanted(ctx context.Context) bool {
+const maxReminderMinutes = 60
+
+// reminderLead is how long before a Teams meeting its reminder is due; 0 is off.
+func (t *TeamsClient) reminderLead(n *meetingNotices) time.Duration {
+	minutes := t.Main.Config.Calls.MeetingReminderMinutes
+	if n.ReminderMinutes != nil {
+		minutes = *n.ReminderMinutes
+	}
+	if minutes < 1 || minutes > maxReminderMinutes {
+		return 0
+	}
+	return time.Duration(minutes) * time.Minute
+}
+
+func (t *TeamsClient) noticesWanted(ctx context.Context) (agenda bool, lead time.Duration) {
 	t.noticesLock.Lock()
 	defer t.noticesLock.Unlock()
 	n, err := t.loadNotices(ctx)
 	if err != nil {
 		zerolog.Ctx(ctx).Err(err).Msg("Failed to read the meeting notices of this login")
-		return false
+		return false, 0
 	}
-	return t.agendaOn(n)
+	return t.agendaOn(n), t.reminderLead(n)
 }
 
 func (t *TeamsClient) managementRoom() id.RoomID {
@@ -214,14 +232,32 @@ func agendaLine(ev msteams.CalendarEvent, zone *time.Location) (when, what strin
 	if !allDay(ev) {
 		when = ev.Start.In(zone).Format("15:04") + "-" + ev.End.In(zone).Format("15:04")
 	}
-	if ev.JoinURL == "" && ev.ShortJoinURL == "" {
+	if !teamsMeeting(ev) {
 		return when, "Busy"
 	}
-	what = cmp.Or(strings.TrimSpace(strings.Map(controlToSpace, ev.Subject)), "Teams meeting")
-	if name := strings.TrimSpace(ev.Organizer); name != "" && !strings.ContainsFunc(name, unicode.IsControl) {
+	what = meetingTitle(ev)
+	if name := organizerName(ev); name != "" {
 		what += " (organised by " + name + ")"
 	}
 	return when, what
+}
+
+func teamsMeeting(ev msteams.CalendarEvent) bool {
+	return ev.JoinURL != "" || ev.ShortJoinURL != ""
+}
+
+func meetingTitle(ev msteams.CalendarEvent) string {
+	return cmp.Or(strings.TrimSpace(strings.Map(controlToSpace, ev.Subject)), "Teams meeting")
+}
+
+// organizerName is the organiser's display name, "" when it is unknown or holds a
+// control character.
+func organizerName(ev msteams.CalendarEvent) string {
+	name := strings.TrimSpace(ev.Organizer)
+	if strings.ContainsFunc(name, unicode.IsControl) {
+		return ""
+	}
+	return name
 }
 
 func controlToSpace(r rune) rune {
@@ -244,8 +280,8 @@ var CommandMeetingNotices = &commands.FullHandler{
 	Name: "meeting-notices",
 	Help: commands.HelpMeta{
 		Section:     commands.HelpSectionMisc,
-		Description: "Show or set this login's pinned agenda of today's and tomorrow's calendar in your room with the bot",
-		Args:        "[agenda on | agenda off]",
+		Description: "Show or set this login's pinned agenda of today and tomorrow, and its reminders before Teams meetings",
+		Args:        "[agenda on | agenda off | reminder <1-60> | reminder off]",
 	},
 	RequiresLogin: true,
 }
@@ -266,8 +302,10 @@ func (t *TeamsClient) meetingNoticesCommand(ctx context.Context, rawArgs string)
 	if err != nil {
 		return fmt.Sprintf("Couldn't read this login's meeting notices: %v", err)
 	}
-	switch args := strings.Fields(strings.ToLower(rawArgs)); {
+	args := strings.Fields(strings.ToLower(rawArgs))
+	switch {
 	case len(args) == 0:
+		return t.noticesState(n)
 	case len(args) == 2 && args[0] == "agenda" && (args[1] == "on" || args[1] == "off"):
 		on := args[1] == "on"
 		if !on && n.AgendaNotice != "" {
@@ -277,22 +315,43 @@ func (t *TeamsClient) meetingNoticesCommand(ctx context.Context, rawArgs string)
 			n.AgendaRoom, n.AgendaNotice, n.AgendaText = "", "", ""
 		}
 		n.Agenda = &on
-		if err := t.saveNotices(ctx, n); err != nil {
-			return fmt.Sprintf("Couldn't save this login's meeting notices: %v", err)
+	case len(args) == 2 && args[0] == "reminder":
+		minutes, err := strconv.Atoi(args[1])
+		switch {
+		case args[1] == "off":
+			minutes = 0
+		case err != nil || minutes < 1 || minutes > maxReminderMinutes:
+			return meetingNoticesUsage
 		}
-		select {
-		case t.noticesSet <- struct{}{}:
-		default:
-		}
+		n.ReminderMinutes = &minutes
 	default:
-		return "Usage: `$cmdprefix meeting-notices [agenda on | agenda off]`"
+		return meetingNoticesUsage
 	}
-	state, from := "off", "the bridge's default"
+	if err := t.saveNotices(ctx, n); err != nil {
+		return fmt.Sprintf("Couldn't save this login's meeting notices: %v", err)
+	}
+	select {
+	case t.noticesSet <- struct{}{}:
+	default:
+	}
+	return t.noticesState(n)
+}
+
+const meetingNoticesUsage = "Usage: `$cmdprefix meeting-notices [agenda on | agenda off | reminder <1-60> | reminder off]`"
+
+func (t *TeamsClient) noticesState(n *meetingNotices) string {
+	from := func(set bool) string {
+		if set {
+			return "set for this login"
+		}
+		return "the bridge's default"
+	}
+	agenda, reminders := "off", "off"
 	if t.agendaOn(n) {
-		state = "on"
+		agenda = "on"
 	}
-	if n.Agenda != nil {
-		from = "set for this login"
+	if lead := t.reminderLead(n); lead > 0 {
+		reminders = fmt.Sprintf("%d minutes before each Teams meeting", int(lead/time.Minute))
 	}
-	return fmt.Sprintf("Agenda: %s (%s).", state, from)
+	return fmt.Sprintf("Agenda: %s (%s). Reminders: %s (%s).", agenda, from(n.Agenda != nil), reminders, from(n.ReminderMinutes != nil))
 }

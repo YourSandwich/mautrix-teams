@@ -182,7 +182,15 @@ func (tc *TeamsConnector) Start(ctx context.Context) error {
 	} else {
 		tc.disableAppserviceFeatures(ctx)
 	}
+	tc.checkReminderMinutes(ctx)
 	return nil
+}
+
+func (tc *TeamsConnector) checkReminderMinutes(ctx context.Context) {
+	if m := tc.Config.Calls.MeetingReminderMinutes; m < 0 || m > maxReminderMinutes {
+		zerolog.Ctx(ctx).Warn().Int("meeting_reminder_minutes", m).Msg("Meeting reminders are off: the lead must be 0 to 60 minutes")
+		tc.Config.Calls.MeetingReminderMinutes = 0
+	}
 }
 
 // disableAppserviceFeatures turns off Element Call and ghost presence, which need the appservice connector.
