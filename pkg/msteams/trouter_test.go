@@ -879,3 +879,16 @@ func TestTrouterOnlyTheMessagingAppsFailureFailsTheRegistration(t *testing.T) {
 		})
 	}
 }
+
+func TestLoggableBodyIsNeverLongerThanTheBody(t *testing.T) {
+	bidi := []byte{0xe2, 0x80, 0xae}
+	for name, body := range map[string][]byte{
+		"invalid bytes": bytes.Repeat([]byte{0xff}, maxLoggedBodyBytes),
+		"a cut rune":    append(bytes.Repeat([]byte("a"), maxLoggedBodyBytes-1), bidi[0]),
+		"bidi controls": bytes.Repeat(bidi, maxLoggedBodyBytes/len(bidi)),
+	} {
+		if got := loggableBody(body); len(got) > len(body) || strings.ToValidUTF8(got, "") != got {
+			t.Errorf("%s: %d bytes from %d, or not valid UTF-8", name, len(got), len(body))
+		}
+	}
+}

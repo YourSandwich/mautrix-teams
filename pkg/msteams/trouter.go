@@ -1409,15 +1409,15 @@ const messagingAppID = "TeamsCDLWebWorker"
 // maxLoggedBodyBytes caps the part of an error answer's body a debug line shows.
 const maxLoggedBodyBytes = 512
 
-// loggableBody is an answer's body for a debug line, its control and bidi characters replaced (strings.Map also
-// replaces invalid UTF-8).
+// loggableBody is an answer's body for a debug line: a run of invalid bytes and each control or bidi character
+// become "?", so it is never longer than the body (strings.Map alone would write 3 bytes per invalid byte).
 func loggableBody(body []byte) string {
 	return strings.Map(func(r rune) rune {
 		if ControlOrBidi(r) {
 			return '?'
 		}
 		return r
-	}, string(body))
+	}, strings.ToValidUTF8(string(body), "?"))
 }
 
 // tokenErrorClass names a token failure for a log line that must hold no part of a token or of an answer.
