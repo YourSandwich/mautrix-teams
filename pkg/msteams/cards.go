@@ -72,8 +72,8 @@ func RenderPropertyCards(v any) (plain, htmlOut string, ok bool) {
 	return renderCards(cards)
 }
 
-// renderCards renders each card's blocks and links; a card with no rendered block shows as a line naming it a card,
-// with the texts and the link it holds, so a card is never an empty message.
+// renderCards renders each card's blocks and links; a card with no rendered block, or nested past maxCardDepth,
+// shows as a line naming it a card, with the texts and the link it holds, so a card is never an empty message.
 func renderCards(cards []cardEntry) (plain, htmlOut string, ok bool) {
 	var p, h strings.Builder
 	for _, c := range cards {
@@ -81,24 +81,24 @@ func renderCards(cards []cardEntry) (plain, htmlOut string, ok bool) {
 		if json.Unmarshal(c.Content, &card) != nil || card == nil {
 			continue
 		}
-		var cp, ch strings.Builder
-		renderCardBlocks(rawList(card["body"]), &cp, &ch)
-		fallback := strings.TrimSpace(cp.String()) == ""
+		var w cardBlocks
+		shallow := w.render(rawList(card["body"]), 1)
+		fallback := !shallow || strings.TrimSpace(w.p.String()) == ""
 		link := ""
 		if fallback {
 			var texts []string
 			texts, link = cardTexts(c.Content)
-			cp.Reset()
-			ch.Reset()
-			writeCardFallback(texts, &cp, &ch)
+			w.p.Reset()
+			w.h.Reset()
+			writeCardFallback(texts, &w.p, &w.h)
 		}
-		linked := renderCardActions(card["actions"], &cp, &ch)
+		linked := renderCardActions(card["actions"], &w.p, &w.h)
 		if fallback && !linked && link != "" {
-			cp.WriteString("\n🔗 " + link + "\n")
-			ch.WriteString(`<p>🔗 <a href="` + html.EscapeString(link) + `">` + html.EscapeString(link) + `</a></p>`)
+			w.p.WriteString("\n🔗 " + link + "\n")
+			w.h.WriteString(`<p>🔗 <a href="` + html.EscapeString(link) + `">` + html.EscapeString(link) + `</a></p>`)
 		}
-		p.WriteString(cp.String())
-		h.WriteString(ch.String())
+		p.WriteString(w.p.String())
+		h.WriteString(w.h.String())
 		ok = true
 	}
 	if !ok {
@@ -236,48 +236,70 @@ func rawList(raw json.RawMessage) []json.RawMessage {
 	return items
 }
 
-func renderCardBlocks(blocks []json.RawMessage, p, h *strings.Builder) {
+// maxCardDepth is how deep a card's containers are read: real cards nest a handful, and each level parses its
+// part of the card again, so the work grows with depth times size.
+const maxCardDepth = 8
+
+// cardBlocks writes a card's blocks as plain text and HTML and counts the bytes it parses.
+type cardBlocks struct {
+	p, h   strings.Builder
+	parsed int
+}
+
+func (w *cardBlocks) unmarshal(raw json.RawMessage, v any) error {
+	w.parsed += len(raw)
+	return json.Unmarshal(raw, v)
+}
+
+// render writes blocks at depth, the body's being 1; false when they nest past maxCardDepth.
+func (w *cardBlocks) render(blocks []json.RawMessage, depth int) bool {
+	if depth > maxCardDepth {
+		return false
+	}
 	for _, raw := range blocks {
 		var block map[string]json.RawMessage
-		if json.Unmarshal(raw, &block) != nil {
+		if w.unmarshal(raw, &block) != nil {
 			continue
 		}
 		text := rawString(block["text"])
 		switch rawString(block["type"]) {
 		case "TextBlock":
-			p.WriteString(cardTextPlain(text) + "\n")
+			w.p.WriteString(cardTextPlain(text) + "\n")
 			if rawString(block["weight"]) == "bolder" {
-				h.WriteString("<p><b>" + cardTextHTML(text) + "</b></p>")
+				w.h.WriteString("<p><b>" + cardTextHTML(text) + "</b></p>")
 			} else {
-				h.WriteString("<p>" + cardTextHTML(text) + "</p>")
+				w.h.WriteString("<p>" + cardTextHTML(text) + "</p>")
 			}
 		case "FactSet":
 			var facts []struct {
 				Title string `json:"title"`
 				Value string `json:"value"`
 			}
-			if json.Unmarshal(block["facts"], &facts) == nil {
+			if w.unmarshal(block["facts"], &facts) == nil {
 				for _, f := range facts {
-					p.WriteString(f.Title + ": " + cardTextPlain(f.Value) + "\n")
-					h.WriteString("<p><b>" + html.EscapeString(f.Title) + ":</b> " + cardTextHTML(f.Value) + "</p>")
+					w.p.WriteString(f.Title + ": " + cardTextPlain(f.Value) + "\n")
+					w.h.WriteString("<p><b>" + html.EscapeString(f.Title) + ":</b> " + cardTextHTML(f.Value) + "</p>")
 				}
 			}
 		case "Container":
 			var items []json.RawMessage
-			if json.Unmarshal(block["items"], &items) == nil {
-				renderCardBlocks(items, p, h)
+			if w.unmarshal(block["items"], &items) == nil && !w.render(items, depth+1) {
+				return false
 			}
 		case "ColumnSet":
 			var columns []struct {
 				Items []json.RawMessage `json:"items"`
 			}
-			if json.Unmarshal(block["columns"], &columns) == nil {
+			if w.unmarshal(block["columns"], &columns) == nil {
 				for _, col := range columns {
-					renderCardBlocks(col.Items, p, h)
+					if !w.render(col.Items, depth+1) {
+						return false
+					}
 				}
 			}
 		}
 	}
+	return true
 }
 
 // cardTextPlain strips the markdown-lite markup card text may contain for the

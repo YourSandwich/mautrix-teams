@@ -241,6 +241,52 @@ func TestCardLineIsShortAndEscaped(t *testing.T) {
 	}
 }
 
+// nestedCard is a card whose body holds "outer", then Containers and ColumnSets in turn around a TextBlock "inner"
+// whose depth is depth, the body's being 1.
+func nestedCard(depth int) string {
+	var b strings.Builder
+	b.WriteString(`{"body":[{"type":"TextBlock","text":"outer"},`)
+	var closers []string
+	for level := 2; level <= depth; level++ {
+		if level%2 == 0 {
+			b.WriteString(`{"type":"Container","items":[`)
+			closers = append(closers, `]}`)
+		} else {
+			b.WriteString(`{"type":"ColumnSet","columns":[{"items":[`)
+			closers = append(closers, `]}]}`)
+		}
+	}
+	b.WriteString(`{"type":"TextBlock","text":"inner"}`)
+	for i := len(closers) - 1; i >= 0; i-- {
+		b.WriteString(closers[i])
+	}
+	b.WriteString(`]}`)
+	return b.String()
+}
+
+func TestCardNestedPastTheCapShowsAsACardLine(t *testing.T) {
+	for _, tc := range []struct {
+		depth int
+		plain string
+	}{{maxCardDepth, "outer\ninner"}, {maxCardDepth + 1, "Card: outer - inner"}, {2000, "Card: outer - inner"}} {
+		if plain, _, ok := RenderSwiftCards(swiftCard(nestedCard(tc.depth))); !ok || plain != tc.plain {
+			t.Errorf("depth %d: %v %q, want %q", tc.depth, ok, plain, tc.plain)
+		}
+	}
+}
+
+func TestCardDepthCapBoundsTheWork(t *testing.T) {
+	var card map[string]json.RawMessage
+	if err := json.Unmarshal([]byte(nestedCard(2000)), &card); err != nil {
+		t.Fatal(err)
+	}
+	var w cardBlocks
+	if w.render(rawList(card["body"]), 1) || w.parsed == 0 || w.parsed > 2*maxCardDepth*len(card["body"]) {
+		t.Errorf("a card 2000 levels deep: %d bytes parsed for a body of %d, at most %d levels' worth wanted",
+			w.parsed, len(card["body"]), maxCardDepth)
+	}
+}
+
 func TestCardsThatAreNoCard(t *testing.T) {
 	deep := `{"body":` + strings.Repeat("[", 5000) + strings.Repeat("]", 5000) + `}`
 	plain, _, ok := RenderSwiftCards(swiftCard(deep))
