@@ -223,9 +223,6 @@ func (tc *TeamsConnector) uploadNetworkIcon(ctx context.Context) {
 	tc.networkIcon.Store(&mxc)
 	_ = os.WriteFile(cache, []byte(mxc), 0o644)
 	log.Info().Str("mxc", string(mxc)).Msg("Network icon uploaded")
-	if err := tc.br.Bot.SetAvatarURL(ctx, mxc); err != nil {
-		log.Warn().Err(err).Msg("Failed to set bot avatar")
-	}
 }
 
 func (tc *TeamsConnector) GetName() bridgev2.BridgeName {
