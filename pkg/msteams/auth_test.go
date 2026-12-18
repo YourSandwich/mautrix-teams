@@ -17,15 +17,20 @@ package msteams
 
 import (
 	"context"
+	"crypto/sha256"
+	"encoding/base64"
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"maps"
 	"net/http"
 	"net/http/httptest"
+	"net/url"
 	"strings"
 	"sync"
 	"testing"
+	"testing/iotest"
 
 	"github.com/rs/zerolog"
 )
@@ -304,5 +309,158 @@ func TestRefusedResourceScopeIsAskedOnce(t *testing.T) {
 	}
 	if !c.IsLoggedIn() {
 		t.Error("a resource scope's refusal logged the client out")
+	}
+}
+
+func TestAuthCodeURLCarriesItsChallengeAndState(t *testing.T) {
+	sum := sha256.Sum256([]byte("verifier-value"))
+	for _, tc := range []struct {
+		personal              bool
+		tenant, client, scope string
+	}{
+		{false, "organizations", WorkOAuthClientID, workOAuthScope},
+		{true, "consumers", PersonalOAuthClientID, personalOAuthScope},
+	} {
+		u, err := url.Parse(AuthCodeURL("", tc.personal, "verifier-value", "state-value"))
+		if err != nil {
+			t.Fatal(err)
+		}
+		if u.Scheme != "https" || u.Host != authCodeRedirectHost || u.Path != "/"+tc.tenant+"/oauth2/v2.0/authorize" {
+			t.Errorf("personal %v: authorize endpoint %s://%s%s", tc.personal, u.Scheme, u.Host, u.Path)
+		}
+		q := u.Query()
+		for _, kv := range [][2]string{
+			{"client_id", tc.client}, {"response_type", "code"}, {"redirect_uri", authCodeRedirectURI}, {"scope", tc.scope},
+			{"code_challenge", base64.RawURLEncoding.EncodeToString(sum[:])}, {"code_challenge_method", "S256"}, {"state", "state-value"},
+		} {
+			if got := q.Get(kv[0]); got != kv[1] {
+				t.Errorf("personal %v: %s = %q, want %q", tc.personal, kv[0], got, kv[1])
+			}
+		}
+		if strings.Contains(u.String(), "verifier-value") {
+			t.Errorf("personal %v: the verifier is in the sign-in URL", tc.personal)
+		}
+	}
+}
+
+func TestRandomURLTokenIsAVerifierOfItsOwn(t *testing.T) {
+	a, errA := RandomURLToken()
+	b, errB := RandomURLToken()
+	if errA != nil || errB != nil {
+		t.Fatal(errA, errB)
+	}
+	// RFC 7636 4.1: 43 to 128 characters of [A-Z] / [a-z] / [0-9] / "-" / "." / "_" / "~".
+	if len(a) != 64 || a == b || strings.Trim(a, "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-._~") != "" {
+		t.Errorf("tokens %q and %q", a, b)
+	}
+}
+
+func TestCodeFromRedirectRefusesWhatIsNotItsPage(t *testing.T) {
+	const state = "state-1"
+	page := authCodeRedirectURI + "?code=the-code&state=" + state
+	if code, err := CodeFromRedirect(" "+page+"\n", state); err != nil || code != "the-code" {
+		t.Fatalf("its own page: code %q, %v", code, err)
+	}
+	for _, tc := range []struct{ name, pasted, state, want string }{
+		{"empty", " \n", state, "empty or over 8192 bytes"},
+		{"too long", page + "&pad=" + strings.Repeat("a", maxRedirectPaste), state, "empty or over 8192 bytes"},
+		{"plain http", "http://" + authCodeRedirectHost + authCodeRedirectPath + "?code=c&state=" + state, state, "not the address"},
+		{"another host", "https://login.example.invalid" + authCodeRedirectPath + "?code=c&state=" + state, state, "not the address"},
+		{"the host as a user part", "https://" + authCodeRedirectHost + "@login.example.invalid" + authCodeRedirectPath + "?code=c&state=" + state, state, "not the address"},
+		{"a user part on the host", "https://someone@" + authCodeRedirectHost + authCodeRedirectPath + "?code=c&state=" + state, state, "not the address"},
+		{"another path", "https://" + authCodeRedirectHost + "/common/oauth2/authorize?code=c&state=" + state, state, "not the address"},
+		{"cut", "https://" + authCodeRedirectHost + "/common/oau", state, "not the address"},
+		{"bytes url.Parse refuses", page + "\x7f", state, "not the address"},
+		{"no code", authCodeRedirectURI + "?state=" + state, state, "holds no code"},
+		{"another attempt's state", authCodeRedirectURI + "?code=c&state=state-2", state, "another sign-in attempt"},
+		{"no state", authCodeRedirectURI + "?code=c", state, "another sign-in attempt"},
+		{"a login never started", authCodeRedirectURI + "?code=c&state=", "", "another sign-in attempt"},
+		{"a fragment instead of a query", authCodeRedirectURI + "#code=c&state=" + state, state, "after # instead of ?"},
+		{"a query and a fragment", authCodeRedirectURI + "?x=1#code=c&state=" + state, state, "another sign-in attempt"},
+	} {
+		code, err := CodeFromRedirect(tc.pasted, tc.state)
+		if err == nil || code != "" || !strings.Contains(err.Error(), tc.want) {
+			t.Errorf("%s: code %q, error %v, want %q", tc.name, code, err, tc.want)
+		} else if strings.Contains(err.Error(), "code=") || strings.Contains(err.Error(), "state=") {
+			t.Errorf("%s: the error repeats the paste: %v", tc.name, err)
+		}
+	}
+	_, err := CodeFromRedirect(authCodeRedirectURI+"?error=access_denied&error_description=AADSTS50020%3A+User+account+alice%40example.org&state="+state, state)
+	var refused *SignInRefusedError
+	if !errors.As(err, &refused) || refused.Name != "access_denied" || refused.Code != "AADSTS50020" ||
+		err.Error() != "sign-in refused by Microsoft: access_denied (AADSTS50020)" {
+		t.Errorf("Microsoft's refusal: %v", err)
+	}
+}
+
+func TestSignInRefusedKeepsOnlyTheNameAndCode(t *testing.T) {
+	for _, tc := range []struct{ name, description, want string }{
+		{"access_denied", "AADSTS65004: User declined", "access_denied (AADSTS65004)"},
+		{"invalid_grant", "", "invalid_grant"},
+		{"invalid_grant", "no code here", "invalid_grant"},
+		{"Bad Name", "AADSTS50020: User account alice@example.org", "other (AADSTS50020)"},
+		{"", "", "other"},
+		{"access_denied\nstep=complete", "", "other"},
+		{strings.Repeat("a", 64), "", strings.Repeat("a", 64)},
+		{strings.Repeat("a", 65), "", "other"},
+		{"server_error", "AADSTS" + strings.Repeat("7", 12), "server_error (AADSTS777777777)"},
+	} {
+		if got := signInRefused(tc.name, tc.description).Error(); got != "sign-in refused by Microsoft: "+tc.want {
+			t.Errorf("signInRefused(%q, %q) = %q, want %q", tc.name, tc.description, got, tc.want)
+		}
+	}
+}
+
+func TestExchangeAuthCodeChecksTheAnswer(t *testing.T) {
+	const good = `{"access_token":"a","refresh_token":"r","id_token":"i","token_type":"Bearer","expires_in":3600}`
+	var sent url.Values
+	answer := func(body io.Reader) *http.Client {
+		return &http.Client{Transport: roundTripFunc(func(r *http.Request) (*http.Response, error) {
+			raw, err := io.ReadAll(r.Body)
+			if err != nil {
+				return nil, err
+			}
+			if sent, err = url.ParseQuery(string(raw)); err != nil {
+				return nil, err
+			}
+			if r.URL.String() != "https://"+authCodeRedirectHost+"/organizations/oauth2/v2.0/token" {
+				t.Errorf("token endpoint %s", r.URL)
+			}
+			return &http.Response{StatusCode: http.StatusOK, Header: http.Header{}, Body: io.NopCloser(body)}, nil
+		})}
+	}
+	tok, err := ExchangeAuthCode(context.Background(), answer(strings.NewReader(good)), "", false, "the-code", "the-verifier")
+	if err != nil || tok.AccessToken != "a" || tok.RefreshToken != "r" || tok.IDToken != "i" {
+		t.Fatalf("good answer: %+v, %v", tok, err)
+	}
+	for _, kv := range [][2]string{
+		{"grant_type", "authorization_code"}, {"code", "the-code"}, {"code_verifier", "the-verifier"},
+		{"redirect_uri", authCodeRedirectURI}, {"client_id", WorkOAuthClientID}, {"scope", workOAuthScope},
+	} {
+		if got := sent.Get(kv[0]); got != kv[1] {
+			t.Errorf("sent %s = %q, want %q", kv[0], got, kv[1])
+		}
+	}
+	for _, tc := range []struct {
+		name string
+		body io.Reader
+		want string
+	}{
+		{"refusal", strings.NewReader(`{"error":"invalid_grant","error_description":"AADSTS50020: User account alice@example.org"}`), "sign-in refused by Microsoft: invalid_grant (AADSTS50020)"},
+		{"no access token", strings.NewReader(`{"refresh_token":"r","id_token":"i","token_type":"Bearer","expires_in":3600}`), "lacks"},
+		{"no refresh token", strings.NewReader(`{"access_token":"a","id_token":"i","token_type":"Bearer","expires_in":3600}`), "lacks"},
+		{"no id token", strings.NewReader(`{"access_token":"a","refresh_token":"r","token_type":"Bearer","expires_in":3600}`), "lacks"},
+		{"another token type", strings.NewReader(`{"access_token":"a","refresh_token":"r","id_token":"i","token_type":"pop","expires_in":3600}`), "not Bearer"},
+		{"no lifetime", strings.NewReader(`{"access_token":"a","refresh_token":"r","id_token":"i","token_type":"Bearer"}`), "lifetime 0 s"},
+		{"a negative lifetime", strings.NewReader(`{"access_token":"a","refresh_token":"r","id_token":"i","token_type":"Bearer","expires_in":-1}`), "lifetime -1 s"},
+		{"a lifetime past a day", strings.NewReader(`{"access_token":"a","refresh_token":"r","id_token":"i","token_type":"Bearer","expires_in":86401}`), "lifetime 86401 s"},
+		{"a cut answer", strings.NewReader(good[:len(good)/2]), "decode token response"},
+		{"an oversize answer", strings.NewReader(`{"access_token":"` + strings.Repeat("a", tokenResponseLimit) + `"}`), "over 1048576 bytes"},
+		{"a read that fails", io.MultiReader(strings.NewReader(`{"access`), iotest.ErrReader(errors.New("connection reset"))), "read token response: connection reset"},
+	} {
+		tok, err := ExchangeAuthCode(context.Background(), answer(tc.body), "", false, "the-code", "the-verifier")
+		if err == nil || tok != nil || !strings.Contains(err.Error(), tc.want) || strings.Contains(err.Error(), "alice") {
+			t.Errorf("%s: %+v, error %v, want %q", tc.name, tok, err, tc.want)
+		}
 	}
 }

@@ -17,6 +17,8 @@ package connector
 
 import (
 	"context"
+	"crypto/sha256"
+	"encoding/base64"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -36,11 +38,14 @@ import (
 	"github.com/coder/websocket"
 	"github.com/rs/zerolog"
 	"go.mau.fi/util/dbutil"
+	"maunium.net/go/mautrix"
 	"maunium.net/go/mautrix/bridgev2"
 	"maunium.net/go/mautrix/bridgev2/bridgeconfig"
 	"maunium.net/go/mautrix/bridgev2/commands"
 	"maunium.net/go/mautrix/bridgev2/database"
 	"maunium.net/go/mautrix/bridgev2/status"
+	"maunium.net/go/mautrix/event"
+	"maunium.net/go/mautrix/id"
 
 	"go.mau.fi/mautrix-teams/pkg/msteams"
 	"go.mau.fi/mautrix-teams/pkg/teamsid"
@@ -564,5 +569,143 @@ func TestLoginFlowsAndTenantStepKeepTheirText(t *testing.T) {
 	field := step.UserInputParams.Fields[0]
 	if !strings.HasPrefix(step.Instructions.String(), "Enter the Azure tenant GUID") || field.Name.String() != "Tenant" || field.Description.String() != "Leave empty for `common`." {
 		t.Errorf("tenant step %q, field %q: %q", step.Instructions, field.Name, field.Description)
+	}
+}
+
+// commandRoom is the homeserver for a command run; message statuses go nowhere.
+type commandRoom struct{ fakeMatrix }
+
+func (commandRoom) SendMessageStatus(context.Context, *bridgev2.MessageStatus, *bridgev2.MessageStatusEventInfo) {
+}
+
+// sentByBot stands in for the bridge bot and keeps its replies and the events it redacted.
+type sentByBot struct {
+	bridgev2.MatrixAPI
+	replies  []string
+	redacted []id.EventID
+}
+
+func (b *sentByBot) GetMXID() id.UserID { return "@bot:example.org" }
+
+func (b *sentByBot) SendMessage(_ context.Context, _ id.RoomID, _ event.Type, content *event.Content, _ *bridgev2.MatrixSendExtra) (*mautrix.RespSendEvent, error) {
+	switch parsed := content.Parsed.(type) {
+	case *event.RedactionEventContent:
+		b.redacted = append(b.redacted, parsed.Redacts)
+	case *event.MessageEventContent:
+		b.replies = append(b.replies, parsed.Body)
+	}
+	return &mautrix.RespSendEvent{EventID: id.EventID(fmt.Sprintf("$bot%d", len(b.replies)+len(b.redacted)))}, nil
+}
+
+func TestBrowserSignInPasteIsRedactedFromTheRoom(t *testing.T) {
+	ctx := context.Background()
+	db, err := dbutil.NewWithDialect("file:"+filepath.Join(t.TempDir(), "bridge.db")+"?_txlock=immediate", "sqlite3-fk-wal")
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = db.Close() })
+	perms := bridgeconfig.PermissionConfig{"*": &bridgeconfig.Permissions{Commands: true, Login: true}}
+	br := bridgev2.NewBridge("msteams", db, zerolog.Nop(), &bridgeconfig.BridgeConfig{Permissions: perms}, commandRoom{}, &TeamsConnector{}, commands.NewProcessor)
+	br.BackgroundCtx = ctx
+	if err = br.DB.Upgrade(ctx); err != nil {
+		t.Fatal(err)
+	}
+	bot := &sentByBot{}
+	br.Bot = bot
+	user, err := br.GetUserByMXID(ctx, "@alice:example.org")
+	if err != nil {
+		t.Fatal(err)
+	}
+	const room = id.RoomID("!management:example.org")
+	br.Commands.Handle(ctx, room, "$login", user, "login "+LoginFlowIDAuthCode, "")
+	const paste = "https://login.microsoftonline.com/common/oauth2/nativeclient?code=pasted-code&state=another-attempt"
+	br.Commands.Handle(ctx, room, "$paste", user, paste, "")
+	if !slices.Equal(bot.redacted, []id.EventID{"$paste"}) {
+		t.Errorf("redacted %q, want the paste's event $paste", bot.redacted)
+	}
+	if len(bot.replies) == 0 || !strings.Contains(bot.replies[len(bot.replies)-1], "another sign-in attempt") {
+		t.Errorf("the paste did not reach the login: replies %q", bot.replies)
+	}
+	for _, reply := range bot.replies {
+		if strings.Contains(reply, "pasted-code") {
+			t.Errorf("a reply repeats the pasted code: %q", reply)
+		}
+	}
+}
+
+func TestBrowserSignInStartBindsItsStateAndKeepsTheVerifier(t *testing.T) {
+	l := &TeamsAuthCodeLogin{}
+	step, err := l.Start(context.Background())
+	if err != nil {
+		t.Fatal(err)
+	}
+	instructions := step.Instructions.String()
+	sum := sha256.Sum256([]byte(l.verifier))
+	if l.state == "" || l.verifier == "" || !strings.Contains(instructions, "state="+l.state) ||
+		!strings.Contains(instructions, "code_challenge="+base64.RawURLEncoding.EncodeToString(sum[:])) || strings.Contains(instructions, l.verifier) {
+		t.Errorf("instructions %q for state %q", instructions, l.state)
+	}
+	if f := step.UserInputParams.Fields; len(f) != 1 || f[0].Type != bridgev2.LoginInputFieldTypeToken {
+		t.Errorf("fields %+v, want one token field, which bridgev2 redacts", f)
+	}
+}
+
+func TestBrowserSignInRefusalsSayHowToStartOver(t *testing.T) {
+	const page = "https://login.microsoftonline.com/common/oauth2/nativeclient"
+	for _, personal := range []bool{false, true} {
+		flow := "`login auth_code`"
+		if personal {
+			flow = "`login auth_code_personal`"
+		}
+		for _, tc := range []struct{ name, pasted, why string }{
+			{"an empty paste", " ", "empty or over"},
+			{"another page", "https://login.example.invalid/pasted-marker?code=pasted-marker", "not the address"},
+			{"a fragment", page + "#code=pasted-marker&state=state-of-the-attempt", "after # instead of ?"},
+			{"another attempt", page + "?code=pasted-marker&state=pasted-marker", "another sign-in attempt"},
+			{"no code", page + "?state=state-of-the-attempt", "holds no code"},
+			{"Microsoft's refusal", page + "?error=access_denied&state=state-of-the-attempt", "access_denied"},
+		} {
+			l := &TeamsAuthCodeLogin{User: &bridgev2.User{Log: zerolog.Nop()}, personal: personal, state: "state-of-the-attempt", verifier: "v"}
+			_, err := l.SubmitUserInput(context.Background(), map[string]string{"redirect_url": tc.pasted})
+			if err == nil {
+				t.Fatalf("%s: accepted", tc.name)
+			}
+			shown := err.Error()
+			for _, want := range []string{tc.why, "This sign-in attempt has ended: send " + flow, "starts with `" + page + "?`"} {
+				if !strings.Contains(shown, want) {
+					t.Errorf("%s (personal %v): %q lacks %q", tc.name, personal, shown, want)
+				}
+			}
+			if strings.Contains(shown, "pasted-marker") || strings.Contains(shown, "state-of-the-attempt") {
+				t.Errorf("%s: %q repeats the paste", tc.name, shown)
+			}
+		}
+	}
+}
+
+func TestBrowserSignInRefusalIsShownAndLoggedByName(t *testing.T) {
+	const page = "https://login.microsoftonline.com/common/oauth2/nativeclient"
+	const description = "&error_description=AADSTS50020%3A+User+account+alice%40example.org+%5Bx%5D(javascript%3Aalert)&state=state-of-the-attempt"
+	for _, tc := range []struct{ name, error, shown, logged string }{
+		{"an OAuth error name", "access_denied", "access_denied (AADSTS50020)", `"ms_error":"access_denied"`},
+		{"a name of another shape", "Access%20denied%3B+step%3Dcomplete", "other (AADSTS50020)", `"ms_error":"other"`},
+	} {
+		var logged strings.Builder
+		l := &TeamsAuthCodeLogin{User: &bridgev2.User{Log: zerolog.New(&logged)}, state: "state-of-the-attempt", verifier: "v"}
+		_, err := l.SubmitUserInput(context.Background(), map[string]string{"redirect_url": page + "?error=" + tc.error + description})
+		if want := "sign-in refused by Microsoft: " + tc.shown + ". "; err == nil || !strings.HasPrefix(err.Error(), want) {
+			t.Errorf("%s: error %v, want it to start with %s", tc.name, err, want)
+		}
+		line := logged.String()
+		for _, want := range []string{`"step":"redirect"`, tc.logged, `"aadsts":"AADSTS50020"`} {
+			if !strings.Contains(line, want) {
+				t.Errorf("%s: log %s lacks %s", tc.name, line, want)
+			}
+		}
+		for _, gone := range []string{"alice", "User account", "state-of-the-attempt", "javascript", "complete"} {
+			if strings.Contains(line, gone) || err != nil && strings.Contains(err.Error(), gone) {
+				t.Errorf("%s: log %s or error %v holds %q from the paste", tc.name, line, err, gone)
+			}
+		}
 	}
 }

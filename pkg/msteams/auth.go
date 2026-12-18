@@ -26,6 +26,7 @@ import (
 	"io"
 	"net/http"
 	"net/url"
+	"regexp"
 	"strings"
 	"time"
 )
@@ -823,8 +824,8 @@ func (c *Client) ensureFreshTokens(ctx context.Context, needBearer, needSkype bo
 	return nil
 }
 
-// NewAuthCodeVerifier returns a random PKCE code verifier (RFC 7636).
-func NewAuthCodeVerifier() (string, error) {
+// RandomURLToken returns 48 random bytes as unpadded base64url: a PKCE verifier (RFC 7636) or a state value.
+func RandomURLToken() (string, error) {
 	buf := make([]byte, 48)
 	if _, err := rand.Read(buf); err != nil {
 		return "", err
@@ -832,11 +833,69 @@ func NewAuthCodeVerifier() (string, error) {
 	return base64.RawURLEncoding.EncodeToString(buf), nil
 }
 
-// authCodeRedirectURI is Microsoft's native-client page; its address carries the code the user pastes back.
-const authCodeRedirectURI = "https://login.microsoftonline.com/common/oauth2/nativeclient"
+const (
+	authCodeRedirectHost = "login.microsoftonline.com"
+	authCodeRedirectPath = "/common/oauth2/nativeclient"
+	// authCodeRedirectURI is Microsoft's native-client page; its address carries the code the user pastes back.
+	authCodeRedirectURI = "https://" + authCodeRedirectHost + authCodeRedirectPath
+	// AuthCodeRedirectStart is how the redirect address to paste begins.
+	AuthCodeRedirectStart = authCodeRedirectURI + "?"
+	maxRedirectPaste      = 8 << 10
+	maxTokenLifetime      = 24 * 60 * 60
+)
+
+// SignInRefusedError is Microsoft's refusal of a browser sign-in by its error name and AADSTS code alone.
+type SignInRefusedError struct{ Name, Code string }
+
+var (
+	oauthErrorName = regexp.MustCompile(`^[a-z_]{1,64}$`)
+	aadstsCode     = regexp.MustCompile(`AADSTS[0-9]{1,9}`)
+)
+
+// signInRefused keeps no word of the description, which can name the account (AADSTS50020).
+func signInRefused(name, description string) *SignInRefusedError {
+	if !oauthErrorName.MatchString(name) {
+		name = "other"
+	}
+	return &SignInRefusedError{Name: name, Code: aadstsCode.FindString(description)}
+}
+
+func (e *SignInRefusedError) Error() string {
+	if e.Code == "" {
+		return "sign-in refused by Microsoft: " + e.Name
+	}
+	return "sign-in refused by Microsoft: " + e.Name + " (" + e.Code + ")"
+}
+
+// CodeFromRedirect returns the code of a pasted native-client redirect made for state, refusing any other page.
+func CodeFromRedirect(pasted, state string) (string, error) {
+	pasted = strings.TrimSpace(pasted)
+	if pasted == "" || len(pasted) > maxRedirectPaste {
+		return "", fmt.Errorf("the paste is empty or over %d bytes", maxRedirectPaste)
+	}
+	u, err := url.Parse(pasted)
+	if err != nil || u.Scheme != "https" || u.User != nil || u.Host != authCodeRedirectHost || u.Path != authCodeRedirectPath {
+		return "", errors.New("the pasted text is not the address of Microsoft's sign-in redirect page")
+	}
+	q := u.Query()
+	if name := q.Get("error"); name != "" {
+		return "", signInRefused(name, q.Get("error_description"))
+	}
+	if state == "" || q.Get("state") != state {
+		if u.RawQuery == "" && u.Fragment != "" {
+			return "", errors.New("the pasted URL holds its values after # instead of ?")
+		}
+		return "", errors.New("the pasted URL belongs to another sign-in attempt")
+	}
+	code := q.Get("code")
+	if code == "" {
+		return "", errors.New("the pasted URL holds no code")
+	}
+	return code, nil
+}
 
 // AuthCodeURL builds the browser sign-in URL of the authorization-code flow with an S256 PKCE challenge.
-func AuthCodeURL(tenant string, personal bool, verifier string) string {
+func AuthCodeURL(tenant string, personal bool, verifier, state string) string {
 	switch {
 	case personal:
 		tenant = "consumers"
@@ -855,6 +914,7 @@ func AuthCodeURL(tenant string, personal bool, verifier string) string {
 	q.Set("scope", scope)
 	q.Set("code_challenge", base64.RawURLEncoding.EncodeToString(sum[:]))
 	q.Set("code_challenge_method", "S256")
+	q.Set("state", state)
 	return fmt.Sprintf("https://login.microsoftonline.com/%s/oauth2/v2.0/authorize?%s", tenant, q.Encode())
 }
 
@@ -892,13 +952,26 @@ func ExchangeAuthCode(ctx context.Context, httpClient *http.Client, tenant strin
 		return nil, err
 	}
 	defer resp.Body.Close()
-	body, _ := io.ReadAll(io.LimitReader(resp.Body, tokenResponseLimit))
+	body, err := io.ReadAll(io.LimitReader(resp.Body, tokenResponseLimit+1))
+	if err != nil {
+		return nil, fmt.Errorf("read token response: %w", err)
+	}
+	if len(body) > tokenResponseLimit {
+		return nil, fmt.Errorf("token response is over %d bytes", tokenResponseLimit)
+	}
 	var out oauthTokenResponse
 	if err := json.Unmarshal(body, &out); err != nil {
 		return nil, fmt.Errorf("decode token response (%d): %w", resp.StatusCode, err)
 	}
-	if out.AccessToken == "" {
-		return nil, fmt.Errorf("token endpoint: %s: %s", out.Error, out.ErrorDesc)
+	switch {
+	case out.Error != "":
+		return nil, signInRefused(out.Error, out.ErrorDesc)
+	case out.AccessToken == "" || out.RefreshToken == "" || out.IDToken == "":
+		return nil, errors.New("token response lacks an access, refresh or id token")
+	case !strings.EqualFold(out.TokenType, "Bearer"):
+		return nil, fmt.Errorf("token response has token type %q, not Bearer", out.TokenType)
+	case out.ExpiresIn <= 0 || out.ExpiresIn > maxTokenLifetime:
+		return nil, fmt.Errorf("token response lifetime %d s is outside 1 to %d s", out.ExpiresIn, maxTokenLifetime)
 	}
 	return &DeviceCodeToken{
 		AccessToken:  out.AccessToken,

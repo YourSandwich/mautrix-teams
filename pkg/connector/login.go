@@ -18,9 +18,9 @@ package connector
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"net/http"
-	"net/url"
 	"strings"
 	"time"
 
@@ -302,17 +302,22 @@ type TeamsAuthCodeLogin struct {
 	personal  bool
 
 	verifier string
+	state    string
 }
 
 var _ bridgev2.LoginProcessUserInput = (*TeamsAuthCodeLogin)(nil)
 
 func (l *TeamsAuthCodeLogin) Start(ctx context.Context) (*bridgev2.LoginStep, error) {
-	verifier, err := msteams.NewAuthCodeVerifier()
+	verifier, err := msteams.RandomURLToken()
 	if err != nil {
 		return nil, fmt.Errorf("generate PKCE verifier: %w", err)
 	}
-	l.verifier = verifier
-	loginURL := msteams.AuthCodeURL("", l.personal, verifier)
+	state, err := msteams.RandomURLToken()
+	if err != nil {
+		return nil, fmt.Errorf("generate sign-in state: %w", err)
+	}
+	l.verifier, l.state = verifier, state
+	loginURL := msteams.AuthCodeURL("", l.personal, verifier, state)
 	return &bridgev2.LoginStep{
 		Type:   bridgev2.LoginStepTypeUserInput,
 		StepID: LoginStepIDAuthCodePrompt,
@@ -322,7 +327,7 @@ func (l *TeamsAuthCodeLogin) Start(ctx context.Context) (*bridgev2.LoginStep, er
 		)),
 		UserInputParams: &bridgev2.LoginUserInputParams{
 			Fields: []bridgev2.LoginInputDataField{{
-				Type:        bridgev2.LoginInputFieldTypeURL,
+				Type:        bridgev2.LoginInputFieldTypeToken,
 				ID:          "redirect_url",
 				Name:        l10n.Unlocalized("Redirect URL"),
 				Description: l10n.Unlocalized("The address-bar URL after signing in (starts with https://login.microsoftonline.com/common/oauth2/nativeclient)"),
@@ -332,23 +337,43 @@ func (l *TeamsAuthCodeLogin) Start(ctx context.Context) (*bridgev2.LoginStep, er
 }
 
 func (l *TeamsAuthCodeLogin) SubmitUserInput(ctx context.Context, input map[string]string) (*bridgev2.LoginStep, error) {
-	raw := strings.TrimSpace(input["redirect_url"])
-	if raw == "" {
-		return nil, fmt.Errorf("no redirect URL provided")
-	}
-	parsed, err := url.Parse(raw)
+	code, err := msteams.CodeFromRedirect(input["redirect_url"], l.state)
 	if err != nil {
-		return nil, fmt.Errorf("parse redirect URL: %w", err)
-	}
-	code := parsed.Query().Get("code")
-	if code == "" {
-		return nil, fmt.Errorf("redirect URL has no ?code= parameter")
+		l.logFailure("redirect", err)
+		return nil, l.pasteRefused(err)
 	}
 	tok, err := msteams.ExchangeAuthCode(ctx, http.DefaultClient, "", l.personal, code, l.verifier)
 	if err != nil {
+		l.logFailure("exchange", err)
 		return nil, fmt.Errorf("exchange auth code: %w", err)
 	}
-	return completeTeamsLogin(ctx, l.User, l.personal, tok)
+	step, err := completeTeamsLogin(ctx, l.User, l.personal, tok)
+	if err != nil {
+		l.logFailure("complete", err)
+		return nil, err
+	}
+	l.User.Log.Info().Bool("personal", l.personal).Msg("Browser sign-in completed")
+	return step, nil
+}
+
+// logFailure names a failed browser sign-in by its step and Microsoft's error; the paste and its text stay out.
+func (l *TeamsAuthCodeLogin) logFailure(step string, err error) {
+	ev := l.User.Log.Warn().Str("step", step)
+	var refused *msteams.SignInRefusedError
+	if errors.As(err, &refused) {
+		ev = ev.Str("ms_error", refused.Name).Str("aadsts", refused.Code)
+	}
+	ev.Msg("Browser sign-in failed")
+}
+
+// pasteRefused says how to start over: bridgev2 drops a login attempt whose input failed.
+func (l *TeamsAuthCodeLogin) pasteRefused(err error) error {
+	flow := LoginFlowIDAuthCode
+	if l.personal {
+		flow = LoginFlowIDAuthCodePersonal
+	}
+	return fmt.Errorf("%w. This sign-in attempt has ended: send `login %s` to start a new one, then paste the address that starts with `%s`",
+		err, flow, msteams.AuthCodeRedirectStart)
 }
 
 func (l *TeamsAuthCodeLogin) Cancel() {}
