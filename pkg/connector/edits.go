@@ -154,7 +154,7 @@ func receivedEditRecord(content string, props map[string]any) (*editRecord, bool
 	switch {
 	case strings.Contains(lower, "<swift") || carriesCards(props["cards"]):
 		return &editRecord{Cards: true}, true
-	case strings.Contains(lower, "<urio"):
+	case strings.Contains(lower, "<urio") || msteams.CarriesStickerOrFileLink(content):
 		return nil, false
 	}
 	rec := &editRecord{Media: strings.Join(amsMediaTag.FindAllString(content, -1), "")}

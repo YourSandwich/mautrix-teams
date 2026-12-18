@@ -113,6 +113,12 @@ func originalImageURL(src string) string {
 	return original
 }
 
+// CarriesStickerOrFileLink reports whether ExtractAMSAttachments reads a part from body's sticker-like pictures or
+// from a file link outside a file object: parts the bridge cannot send to Teams again.
+func CarriesStickerOrFileLink(body string) bool {
+	return stickerImgRegex.MatchString(body) || amsAnchorRegex.MatchString(amsFileRegex.ReplaceAllString(body, ""))
+}
+
 // ExtractAMSAttachments is regex-based because the Teams chat service
 // serialises these tags inconsistently and an HTML parser fights us on the
 // edge cases.

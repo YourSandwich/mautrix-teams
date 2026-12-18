@@ -271,6 +271,24 @@ func TestReceivedMessagesKeepWhatAnEditNeedsForTheUsersOwnOnly(t *testing.T) {
 	}
 }
 
+func TestEditRecordRefusesEveryPartTheBridgeReadsButCannotSendAgain(t *testing.T) {
+	cases := map[string]string{
+		"a file link": `<p>x</p><a href="https://eu-api.asm.skype.com/v1/objects/0-weu-d1-abc/views/original">a.pdf</a>`,
+	}
+	for _, kind := range []string{"Sticker", "Giphy", "FlikMsgPreview", "VideoMsg"} {
+		cases[kind] = `<p>x</p><img src="https://eu-api.asm.skype.com/v1/objects/0-weu-d1-abc/views/imgo" itemtype="http://schema.skype.com/` +
+			kind + `" alt="a">`
+	}
+	for name, content := range cases {
+		if n := len(msteams.ExtractAMSAttachments(content)); n != 1 {
+			t.Errorf("%s: the bridge reads %d parts from it, want 1", name, n)
+		}
+		if _, ok := receivedEditRecord(content, nil); ok {
+			t.Errorf("%s: kept, though an edit could not send it again", name)
+		}
+	}
+}
+
 // propertyCard is properties.cards as purple-teams and rusty-teams read it: JSON text of {contentType, content}.
 const propertyCard = `[{"contentType":"application/vnd.microsoft.card.adaptive","content":{"type":"AdaptiveCard","body":[]}}]`
 
