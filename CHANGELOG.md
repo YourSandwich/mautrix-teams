@@ -8,6 +8,11 @@ Versioning](https://semver.org/spec/v2.0.0.html).
 
 ### Added
 
+- A sign-in through the browser (authorization code) beside the device-code
+  sign-in, for tenants that block the device code: run `login auth_code`, sign
+  in at the link the bot gives, then paste back the address of the blank page
+  the browser lands on. Verified with a work or school account (thanks to
+  @coffee-the-dev).
 - Adaptive cards that bots, workflows and apps post in Teams show in Matrix as
   text with their facts and links, in their thread, instead of Teams' "card
   unsupported" line (thanks to @coffee-the-dev).

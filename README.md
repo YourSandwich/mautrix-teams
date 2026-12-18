@@ -136,7 +136,10 @@ Arch users can build the AUR-style PKGBUILD under `packaging/arch/`.
    and run `login`. Pick **Work or school account** or **Personal Microsoft
    account** and visit the Microsoft login URL the bot prints. After consent,
    all your DMs, groups, channels and team spaces appear in your Matrix
-   account.
+   account. If your tenant blocks this device-code sign-in, a work or school
+   account signs in through the browser instead: run `login auth_code`, sign
+   in at the link the bot gives, then paste back the address of the blank
+   page the browser lands on.
 
 ### Several accounts
 
