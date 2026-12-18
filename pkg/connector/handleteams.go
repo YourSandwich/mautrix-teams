@@ -26,6 +26,7 @@ import (
 	_ "image/gif"
 	_ "image/jpeg"
 	_ "image/png"
+	"net/url"
 	"regexp"
 	"strconv"
 	"strings"
@@ -435,9 +436,13 @@ func sharedFileLinkPart(f msteams.SharedFile) *bridgev2.ConvertedMessagePart {
 	}
 	plain := "📎 " + f.Name
 	htmlBody := "📎 " + html.EscapeString(f.Name)
-	if link != "" {
+	switch {
+	case webLink(link):
 		plain += " - " + link
-		htmlBody = fmt.Sprintf(`📎 <a href=%q>%s</a>`, link, html.EscapeString(f.Name))
+		htmlBody = `📎 <a href="` + html.EscapeString(link) + `">` + html.EscapeString(f.Name) + `</a>`
+	case link != "":
+		plain += " - " + link
+		htmlBody += " - " + html.EscapeString(link)
 	}
 	return &bridgev2.ConvertedMessagePart{
 		Type: event.EventMessage,
@@ -448,6 +453,12 @@ func sharedFileLinkPart(f msteams.SharedFile) *bridgev2.ConvertedMessagePart {
 			FormattedBody: htmlBody,
 		},
 	}
+}
+
+// webLink reports whether a link from a Teams message may become a Matrix link: http or https with a host.
+func webLink(raw string) bool {
+	u, err := url.Parse(raw)
+	return err == nil && (u.Scheme == "https" || u.Scheme == "http") && u.Host != ""
 }
 
 func isCallMessageType(t string) bool {
@@ -481,7 +492,7 @@ func formatCallNotice(msg *msteams.Message) (string, string) {
 	join := callJoinURL(msg.Content)
 	if join != "" {
 		return fmt.Sprintf("📞 %s - join: %s", verb, join),
-			fmt.Sprintf(`📞 %s - <a href=%q>Join in Teams</a>`, verb, join)
+			`📞 ` + verb + ` - <a href="` + html.EscapeString(join) + `">Join in Teams</a>`
 	}
 	return "📞 " + verb, ""
 }

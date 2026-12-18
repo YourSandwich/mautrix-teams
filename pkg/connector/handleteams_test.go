@@ -542,3 +542,42 @@ func TestRepliesKeepTheirThreadAndQuote(t *testing.T) {
 		}
 	}
 }
+
+func TestSharedFileLinkPartEscapesItsLink(t *testing.T) {
+	for _, tc := range []struct {
+		name        string
+		file        msteams.SharedFile
+		plain, html string
+	}{
+		{"a link holding a quote and markup", msteams.SharedFile{Name: "report.pdf", ShareURL: `https://files.example.org/a"onmouseover="x<b>`},
+			`📎 report.pdf - https://files.example.org/a"onmouseover="x<b>`,
+			`📎 <a href="https://files.example.org/a&#34;onmouseover=&#34;x&lt;b&gt;">report.pdf</a>`},
+		{"a link of another scheme", msteams.SharedFile{Name: "report.pdf", ShareURL: `javascript:alert("x")`},
+			`📎 report.pdf - javascript:alert("x")`, `📎 report.pdf - javascript:alert(&#34;x&#34;)`},
+		{"a link without a host", msteams.SharedFile{Name: "report.pdf", ShareURL: "https:///report.pdf"},
+			"📎 report.pdf - https:///report.pdf", "📎 report.pdf - https:///report.pdf"},
+		{"a data link", msteams.SharedFile{Name: "report.pdf", ShareURL: `data:text/html,<b onclick="x">`},
+			`📎 report.pdf - data:text/html,<b onclick="x">`, `📎 report.pdf - data:text/html,&lt;b onclick=&#34;x&#34;&gt;`},
+		{"a link without a scheme", msteams.SharedFile{Name: "report.pdf", ShareURL: "files.example.org/report.pdf"},
+			"📎 report.pdf - files.example.org/report.pdf", "📎 report.pdf - files.example.org/report.pdf"},
+		{"the file's own address when there is no share", msteams.SharedFile{Name: "a<b>.pdf", FileURL: "http://files.example.org/a.pdf"},
+			"📎 a<b>.pdf - http://files.example.org/a.pdf", `📎 <a href="http://files.example.org/a.pdf">a&lt;b&gt;.pdf</a>`},
+		{"no link", msteams.SharedFile{Name: "report.pdf"}, "📎 report.pdf", "📎 report.pdf"},
+	} {
+		content := sharedFileLinkPart(tc.file).Content
+		if content.Body != tc.plain || content.FormattedBody != tc.html {
+			t.Errorf("%s: body %q, formatted %q; want %q and %q", tc.name, content.Body, content.FormattedBody, tc.plain, tc.html)
+		}
+	}
+}
+
+func TestCallNoticeJoinLinkIsAnHTMLAttribute(t *testing.T) {
+	const join = `https://teams.microsoft.com/l/meetup-join/19%3ameeting@thread.v2/0?context=a\b&amp`
+	plain, formatted := formatCallNotice(&msteams.Message{MessageType: "ThreadActivity/CallStarted", Content: "<p>" + join + "</p>"})
+	if want := "📞 Call started - join: " + join; plain != want {
+		t.Errorf("plain %q, want %q", plain, want)
+	}
+	if want := `📞 Call started - <a href="https://teams.microsoft.com/l/meetup-join/19%3ameeting@thread.v2/0?context=a\b&amp;amp">Join in Teams</a>`; formatted != want {
+		t.Errorf("formatted %q, want %q", formatted, want)
+	}
+}
