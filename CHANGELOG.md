@@ -98,7 +98,8 @@ Versioning](https://semver.org/spec/v2.0.0.html).
   the Matrix spec's stable `GET /_matrix/client/v1/rtc/transports` first, and
   reads `.well-known` only when the homeserver doesn't list one there. Call
   membership, the delayed leave and the LiveKit token stay as Element Call's
-  default mode reads them.
+  default mode reads them. It reads the spec's `transports` key itself, as
+  mautrix-go v0.34.0's `RTCTransports` decodes `rtc_transports`.
 
 ### Removed
 
@@ -207,6 +208,14 @@ Versioning](https://semver.org/spec/v2.0.0.html).
 - A shared file's link and a call notice's join link are escaped in the
   formatted message, and a shared file's link becomes a link only when it is a
   web address; other addresses show as text.
+
+### Known limits
+
+- The delayed leave of a call uses Synapse's unstable delay parameter
+  (`org.matrix.msc4140.delay`), which Synapse marks for removal at the end of
+  2026. On a Synapse without it, the delayed leave is refused: the bridge logs
+  a warning and joins anyway, and a crash then leaves its call membership until
+  the membership expires.
 
 ## [34.1] - 2026-12-18
 

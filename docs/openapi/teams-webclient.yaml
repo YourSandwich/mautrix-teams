@@ -7548,7 +7548,7 @@ components:
             JSON-encoded array of the cards a message carries, each with its card as `content`, an object,
             and its `contentType` (`application/vnd.microsoft.card.adaptive` and others). The bridge also
             accepts an already decoded array, and shows each card as it shows a SWIFT card. Read from two
-            other clients' code; no capture of ours shows it yet.
+            other clients' code; not yet confirmed by a recorded answer.
           x-embedded-json-schema:
             type: array
             items:
