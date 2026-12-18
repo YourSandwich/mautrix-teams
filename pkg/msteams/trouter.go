@@ -908,10 +908,10 @@ func (c *Client) handleEventMessage(resourceType string, raw json.RawMessage) {
 			c.emit(Event{Type: EventTypeCallTranscript, ThreadID: threadID, CallID: callID, Timestamp: ParseTeamsTime(r.ComposeTime)}, r.IMDisplayName)
 		}
 		return
-	case "Text", "RichText", "RichText/Html", "RichText/Media_GenericFile",
-		"RichText/Media_Card", "RichText/Media_FlikMsg":
-	default:
-		c.log.Debug().Str("message_type", r.MessageType).Str("thread", threadID).Msg("Trouter: ignoring unsupported message type")
+	}
+	// Live takes what history takes, so no message exists in backfill alone.
+	if !isChatMessage(r.MessageType) {
+		c.log.Debug().Str("message_type", r.MessageType).Msg("Trouter: ignoring unsupported message type")
 		return
 	}
 	// A content edit is marked by properties.edittime (skypeeditedid is unset on
