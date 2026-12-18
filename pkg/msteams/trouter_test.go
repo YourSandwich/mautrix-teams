@@ -793,3 +793,21 @@ func TestTrouterRegistrationFailuresAreSeenWithoutTheirDetail(t *testing.T) {
 		}
 	}
 }
+
+func TestTrouterRegistrarAnswering3xxIsARefusal(t *testing.T) {
+	registrar := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		w.WriteHeader(http.StatusMultipleChoices)
+	}))
+	t.Cleanup(registrar.Close)
+	authz := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		http.Error(w, "unused", http.StatusServiceUnavailable)
+	}))
+	t.Cleanup(authz.Close)
+	c := newTestClient(t)
+	c.registrarURLForTest, c.authzURLForTest = registrar.URL+"/registrar", authz.URL
+	var refused *registrarStatusError
+	if err := c.trouterRegisterTransports(context.Background(), "https://trouter.example.invalid/surl/", "endpoint"); !errors.As(err, &refused) ||
+		refused.status != http.StatusMultipleChoices {
+		t.Errorf("a registrar answering 300: %v, want a refusal with its status", err)
+	}
+}

@@ -111,7 +111,7 @@ func TestR20GetPresenceRefusesBadAnswers(t *testing.T) {
 		"not json":        {http.StatusOK, "not json"},
 		"an object":       {http.StatusOK, `{"presence":[]}`},
 		"truncated":       {http.StatusOK, `[{"mri":"8:orgid:1","presence":{"availability":"Av`},
-		"over the cap":    {http.StatusOK, "[" + strings.Repeat(" ", presenceAnswerMaxBytes) + "]"},
+		"over the cap":    {http.StatusOK, "[]" + strings.Repeat(" ", presenceAnswerMaxBytes-1)},
 		"a wrong type":    {http.StatusOK, `[{"mri":1,"presence":{"availability":"Available"}}]`},
 		"an empty answer": {http.StatusOK, ""},
 	} {

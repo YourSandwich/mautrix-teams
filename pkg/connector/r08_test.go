@@ -105,3 +105,23 @@ func TestR08BackfillBoundsARunOfEmptyPagesAndKeepsTheCursor(t *testing.T) {
 			resp.HasMore, resp.Cursor, requests.Load(), len(resp.Messages), want, maxIdlePages)
 	}
 }
+
+func TestR08BackfillCountsOnlyIdlePagesInARow(t *testing.T) {
+	pages := map[string]string{
+		"":   `{"messages": [], ` + r08Link("p1") + `}`,
+		"p1": `{"messages": [], ` + r08Link("p2") + `}`,
+		"p2": `{"messages": [` + r08Message("2000", "2000", "b") + `], ` + r08Link("p3") + `}`,
+		"p3": `{"messages": [], ` + r08Link("p4") + `}`,
+		"p4": `{"messages": [], ` + r08Link("p5") + `}`,
+		"p5": `{"messages": [` + r08Message("1000", "1000", "a") + `]}`,
+	}
+	client, portal, requests := backfillOver(t, func(cursor string) string { return pages[cursor] })
+	resp, err := client.pageHistory(context.Background(), bridgev2.FetchMessagesParams{Portal: portal, Count: 50})
+	if err != nil {
+		t.Fatalf("pageHistory: %v", err)
+	}
+	if len(resp.Messages) != 2 || resp.HasMore || requests.Load() != 6 {
+		t.Errorf("%d messages, HasMore %v after %d requests; want 2, false after 6: a page that adds starts the idle count over",
+			len(resp.Messages), resp.HasMore, requests.Load())
+	}
+}

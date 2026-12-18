@@ -33,8 +33,8 @@ func TestR13IncomingMentionEntriesAreMatchedByTheirItemID(t *testing.T) {
 		{"no itemid keeps the place in the list", `[{"mri":"8:orgid:alice"},{"itemid":null,"mri":"8:orgid:bob"}]`,
 			[]string{"8:orgid:alice", "8:orgid:bob"}},
 		{"an itemid no span can name is dropped",
-			`[{"itemid":"x","mri":"8:orgid:mallory"},{"itemid":"-1","mri":"8:orgid:mallory"},{"itemid":"1024","mri":"8:orgid:mallory"},` +
-				`{"itemid":"99999999999999999999","mri":"8:orgid:mallory"},{"itemid":"0","mri":"8:orgid:alice"}]`,
+			`[{"itemid":"0","mri":"8:orgid:alice"},{"itemid":"x","mri":"8:orgid:mallory"},{"itemid":"-1","mri":"8:orgid:mallory"},` +
+				`{"itemid":"1024","mri":"8:orgid:mallory"},{"itemid":"99999999999999999999","mri":"8:orgid:mallory"}]`,
 			[]string{"8:orgid:alice"}},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
