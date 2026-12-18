@@ -38,6 +38,7 @@ import (
 	"maunium.net/go/mautrix/bridgev2/networkid"
 	"maunium.net/go/mautrix/bridgev2/simplevent"
 	"maunium.net/go/mautrix/event"
+	"maunium.net/go/mautrix/format"
 	"maunium.net/go/mautrix/id"
 
 	"go.mau.fi/mautrix-teams/pkg/msteams"
@@ -905,8 +906,32 @@ func (t *TeamsClient) renderTeamsHTML(ctx context.Context, threadID, body string
 	htmlOut = msteams.StripCodeBlockPlaceholders(htmlOut)
 	htmlOut = msteams.FixPreBlocks(htmlOut)
 	htmlOut = msteams.TeamsFormattingToMatrix(htmlOut)
-	plain, _ = msteams.HTMLToMatrix(htmlOut)
+	if plain, _ = format.HTMLToMarkdownFull(plainBodyParser, htmlOut); plain == "" {
+		// The parser reads nothing of HTML nested deeper than 512 elements; such a body keeps its flat text.
+		plain, _ = msteams.HTMLToMatrix(htmlOut)
+	}
 	return
+}
+
+// plainBodyParser writes a received message's plain body from the Matrix HTML the bridge made of it: people by name,
+// a web link with its address, an organisation emoji by its name, and no other address or picture.
+var plainBodyParser = &format.HTMLParser{
+	TabsToSpaces:   4,
+	Newline:        "\n",
+	HorizontalLine: "---",
+	PillConverter:  format.DefaultPillConverter,
+	LinkConverter: func(text, href string, _ format.Context) string {
+		if !webLink(href) || text == href || text == strings.TrimPrefix(strings.TrimPrefix(href, "https://"), "http://") {
+			return text
+		}
+		return text + " (" + href + ")"
+	},
+	ImageConverter: func(_, alt, _, _, _ string, isEmoji bool) string {
+		if isEmoji {
+			return alt
+		}
+		return ""
+	},
 }
 
 // importanceLabels show a message a Teams user marked important or urgent,

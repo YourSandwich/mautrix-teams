@@ -144,7 +144,7 @@ func TestRenderConversationMentions(t *testing.T) {
 		if html != want {
 			t.Errorf("split %v:\n got %s\nwant %s", split, html, want)
 		}
-		if plain != "Standup #Elsewhere @Everyone @Oncall Jane" {
+		if plain != "Standup (https://matrix.to/#/!channel:example.com) #Elsewhere **@Everyone** **@Oncall** Jane" {
 			t.Errorf("split %v: plain %q", split, plain)
 		}
 		if len(mentioned) != 1 || mentioned[0] != jane {

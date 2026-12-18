@@ -464,13 +464,17 @@ func (t *TeamsClient) captionToTeams(content *event.MessageEventContent) (string
 func (t *TeamsClient) matrixHTMLToTeams(in string) (string, []msteams.Mention) {
 	out := msteams.MatrixToTeamsHTML(in)
 	var mentions []msteams.Mention
-	out = matrixToUserPattern.ReplaceAllStringFunc(out, func(match string) string {
-		sub := matrixToUserPattern.FindStringSubmatch(match)
+	out = anchorPattern.ReplaceAllStringFunc(out, func(match string) string {
+		sub := anchorPattern.FindStringSubmatch(match)
 		if len(sub) != 3 {
 			return match
 		}
-		mxid, name := id.UserID(sub[1]), sub[2]
-		mri, ok := t.mxidToMRI(mxid)
+		pill, err := id.ParseMatrixURIOrMatrixToURL(html.UnescapeString(sub[1]))
+		if err != nil || pill.UserID() == "" {
+			return match
+		}
+		name := sub[2]
+		mri, ok := t.mxidToMRI(pill.UserID())
 		if !ok {
 			return match
 		}
@@ -587,6 +591,6 @@ func (t *TeamsClient) mxidToMRI(mxid id.UserID) (string, bool) {
 	return teamsid.ParseUserID(nwid), true
 }
 
-// matrixToUserPattern catches matrix.to user anchors regardless of attribute
-// order (Element puts class= before href=).
-var matrixToUserPattern = regexp.MustCompile(`(?is)<a\s+[^>]*?href=["']https?://matrix\.to/#/(@[^"':/]+:[^"':/]+)["'][^>]*>([^<]*)</a>`)
+// anchorPattern catches a text-only anchor and its href regardless of attribute
+// order (Element puts class= before href=); mautrix's URI parser decides pills.
+var anchorPattern = regexp.MustCompile(`(?is)<a\s+(?:[^>]*?\s)?href=["']([^"']*)["'][^>]*>([^<]*)</a>`)
