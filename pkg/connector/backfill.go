@@ -33,8 +33,12 @@ import (
 var _ bridgev2.BackfillingNetworkAPI = (*TeamsClient)(nil)
 
 // maxIdlePages bounds a run of history pages that add nothing (empty, filtered
-// or repeated) in one fetch. The cursor is kept, so a backward backfill resumes there.
+// or repeated) in a fetch that found messages. The cursor is kept, so a backward backfill resumes there.
 const maxIdlePages = 3
+
+// maxEmptyPages ends the backfill after that many pages in a row that add nothing to a fetch that found none: a
+// chain of empty pages with ever new links is never followed without end.
+const maxEmptyPages = 10
 
 func (t *TeamsClient) FetchMessages(ctx context.Context, params bridgev2.FetchMessagesParams) (*bridgev2.FetchMessagesResponse, error) {
 	if !t.IsLoggedIn() {
@@ -72,12 +76,10 @@ func (t *TeamsClient) pageHistory(ctx context.Context, params bridgev2.FetchMess
 			}
 			return nil, err
 		}
-		reachedBridged := false
 		added := 0
 		for i := range result.Messages {
 			m := &result.Messages[i]
 			if alreadyBridged(m.ID, newestBridged) {
-				reachedBridged = true
 				continue
 			}
 			// The history lists newest change first, so a message's first sighting is its newest version.
@@ -90,6 +92,9 @@ func (t *TeamsClient) pageHistory(ctx context.Context, params bridgev2.FetchMess
 				added++
 			}
 		}
+		// Once a page's changes reach back to the newest bridged message, every older page is bridged; an old
+		// message edited since sorts to the top and must not end a catch-up early.
+		reachedBridged := newestBridged > 0 && result.OldestChange > 0 && result.OldestChange <= newestBridged
 		hasMore = result.HasMore && !reachedBridged
 		if !hasMore {
 			break
@@ -107,7 +112,12 @@ func (t *TeamsClient) pageHistory(ctx context.Context, params bridgev2.FetchMess
 		} else {
 			idlePages = 0
 		}
-		if idlePages == maxIdlePages {
+		if idlePages == maxIdlePages && len(newestFirst) > 0 {
+			break
+		}
+		if idlePages == maxEmptyPages {
+			zerolog.Ctx(ctx).Debug().Int("pages", idlePages).Msg("Ending the backfill after a run of history pages that hold nothing")
+			hasMore = false
 			break
 		}
 	}

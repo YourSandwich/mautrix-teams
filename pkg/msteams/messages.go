@@ -368,6 +368,9 @@ type HistoryResult struct {
 	Messages []Message
 	Next     string
 	HasMore  bool
+	// OldestChange is the page's oldest change in milliseconds (a version, else an arrival) over every message it
+	// lists, 0 when none has one. The history lists by last change, so all that changed later is on this page or newer.
+	OldestChange int64
 }
 
 type historyResponse struct {
@@ -424,6 +427,9 @@ func (c *Client) FetchHistory(ctx context.Context, threadID string, opts History
 		HasMore: next != "",
 	}
 	for _, m := range newestVersions(raw.Messages) {
+		if changed := changedAt(&m); changed > 0 && (out.OldestChange == 0 || changed < out.OldestChange) {
+			out.OldestChange = changed
+		}
 		if !isChatMessage(m.MessageType) {
 			continue
 		}

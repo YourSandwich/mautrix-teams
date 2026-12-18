@@ -92,6 +92,9 @@ func TestR08BackfillPagesOverAnEmptyPageAndKeepsTheNewestVersionInPlace(t *testi
 
 func TestR08BackfillBoundsARunOfEmptyPagesAndKeepsTheCursor(t *testing.T) {
 	client, portal, requests := backfillOver(t, func(cursor string) string {
+		if cursor == "" {
+			return `{"messages": [` + r08Message("1000", "1000", "a") + `], ` + r08Link("1") + `}`
+		}
 		n, _ := strconv.Atoi(cursor)
 		return `{"messages": [], ` + r08Link(strconv.Itoa(n+1)) + `}`
 	})
@@ -99,10 +102,10 @@ func TestR08BackfillBoundsARunOfEmptyPagesAndKeepsTheCursor(t *testing.T) {
 	if err != nil {
 		t.Fatalf("pageHistory: %v", err)
 	}
-	want := strconv.Itoa(maxIdlePages)
-	if !resp.HasMore || string(resp.Cursor) != want || requests.Load() != maxIdlePages || len(resp.Messages) != 0 {
-		t.Errorf("HasMore %v, cursor %q, %d requests, %d messages; want true, %s, %d, 0",
-			resp.HasMore, resp.Cursor, requests.Load(), len(resp.Messages), want, maxIdlePages)
+	want := strconv.Itoa(maxIdlePages + 1)
+	if !resp.HasMore || string(resp.Cursor) != want || requests.Load() != maxIdlePages+1 || len(resp.Messages) != 1 {
+		t.Errorf("HasMore %v, cursor %q, %d requests, %d messages; want true, %s, %d, 1",
+			resp.HasMore, resp.Cursor, requests.Load(), len(resp.Messages), want, maxIdlePages+1)
 	}
 }
 
