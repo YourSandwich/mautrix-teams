@@ -544,7 +544,7 @@ func (c *Client) handleTrouterRequest(ctx context.Context, conn *websocket.Conn,
 
 func (c *Client) trouterReply(req *trouterRequest) map[string]any {
 	reply := map[string]any{"id": req.ID, "status": 200, "body": ""}
-	if !strings.Contains(req.URL, "/callAgent") {
+	if !strings.Contains(req.URL, "/callAgent/") {
 		return reply
 	}
 	if call := c.callForCallback(req.URL); call != nil && strings.HasSuffix(req.URL, "/call/acceptance/") {
@@ -555,8 +555,8 @@ func (c *Client) trouterReply(req *trouterRequest) map[string]any {
 	return reply
 }
 
-// callAgentEcho is the acceptance reply's header echo for every other callAgent
-// callback: the ids the request carried, and its MS-CV one level deeper.
+// callAgentEcho is the header echo of every callAgent callback reply, the
+// acceptance's included: the ids the request carried, its MS-CV one level deeper.
 func callAgentEcho(requestHeaders map[string]string) map[string]string {
 	headers := map[string]string{}
 	for _, name := range []string{"X-Microsoft-Skype-Chain-ID", "X-Microsoft-Skype-Message-ID", "trouter-request"} {
@@ -630,7 +630,7 @@ func (c *Client) dispatchTrouterRequest(reqURL string, body []byte) {
 	case strings.Contains(reqURL, "/NGCallManagerWin"),
 		strings.Contains(reqURL, "/SkypeSpacesWeb"):
 		c.handleRingFrame(body)
-	case strings.Contains(reqURL, "/callAgent"):
+	case strings.Contains(reqURL, "/callAgent/"):
 		if call := c.callForCallback(reqURL); call != nil {
 			call.handleCallback(reqURL, body)
 			return

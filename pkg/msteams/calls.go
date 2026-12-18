@@ -593,17 +593,8 @@ func newMediaLegID() string {
 // With only the HTTP acknowledgement Teams timed out (408/10056); the web
 // client acknowledges in its Trouter response to call/acceptance instead.
 func (call *Call) acceptanceReply(requestHeaders map[string]string) (map[string]string, string) {
-	headers := map[string]string{}
-	for _, name := range []string{"X-Microsoft-Skype-Chain-ID", "X-Microsoft-Skype-Message-ID", "trouter-request"} {
-		if v := requestHeaders[name]; v != "" {
-			headers[name] = v
-		}
-	}
-	if cv := requestHeaders["MS-CV"]; cv != "" {
-		headers["MS-CV"] = cv + ".0"
-	}
 	body, _ := json.Marshal(map[string]any{"callAcceptanceAcknowledgement": map[string]any{"links": call.acceptanceLinks()}})
-	return headers, string(body)
+	return callAgentEcho(requestHeaders), string(body)
 }
 
 // acceptanceLinks are the callbacks the web client names when it accepts a
