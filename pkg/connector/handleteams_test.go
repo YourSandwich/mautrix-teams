@@ -18,6 +18,7 @@ package connector
 import (
 	"bytes"
 	"context"
+	"encoding/base64"
 	"fmt"
 	"net/http"
 	"net/http/httptest"
@@ -514,6 +515,30 @@ func TestPastedImageTriesItsFullSizeViewFirst(t *testing.T) {
 		if got != tc.want || fullAsks.Load() != tc.fullAsks || srcAsks.Load() != tc.srcAsks {
 			t.Errorf("full-size view answering %d: %d parts, image type %q after %d full-size and %d src requests, want one %s image after %d and %d",
 				tc.fullSize, len(parts), got, fullAsks.Load(), srcAsks.Load(), tc.want, tc.fullAsks, tc.srcAsks)
+		}
+	}
+}
+
+func TestRepliesKeepTheirThreadAndQuote(t *testing.T) {
+	quote := `<blockquote itemtype="http://schema.skype.com/Reply" itemid="1700000000001"><p>quoted</p></blockquote>`
+	card := base64.StdEncoding.EncodeToString([]byte(`{"attachments":[{"content":{"body":[{"type":"TextBlock","text":"build done"}]}}]}`))
+	for _, tc := range []struct{ name, content string }{
+		{"card", quote + `<URIObject type="SWIFT.1"><Swift b64="` + card + `" /></URIObject>`},
+		{"text", quote + "<p>build done</p>"},
+	} {
+		data := &msteams.Message{ThreadID: "19:cards@thread.tacv2", ParentID: "1700000000000", Content: tc.content}
+		out, err := (&TeamsClient{}).convertIncomingMessage(context.Background(), nil, nil, data)
+		if err != nil {
+			t.Fatalf("%s: %v", tc.name, err)
+		}
+		if len(out.Parts) != 1 || out.Parts[0].Content.Body != "build done" {
+			t.Errorf("%s: %d parts, want one with the message's text", tc.name, len(out.Parts))
+		}
+		if out.ThreadRoot == nil || *out.ThreadRoot != teamsid.MakeMessageID(data.ThreadID, data.ParentID) {
+			t.Errorf("%s: the reply left its channel thread", tc.name)
+		}
+		if out.ReplyTo == nil || out.ReplyTo.MessageID != teamsid.MakeMessageID(data.ThreadID, "1700000000001") {
+			t.Errorf("%s: the reply lost the message it quotes", tc.name)
 		}
 	}
 }

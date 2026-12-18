@@ -19,6 +19,7 @@ import (
 	"encoding/base64"
 	"encoding/json"
 	"html"
+	"net/url"
 	"regexp"
 	"strings"
 )
@@ -63,7 +64,7 @@ func RenderSwiftCards(content string) (plain, htmlOut string, ok bool) {
 			}
 			renderCardBlocks(card.Body, &p, &h)
 			for _, a := range card.Actions {
-				if a.Type != "Action.OpenUrl" || a.URL == "" {
+				if a.Type != "Action.OpenUrl" || !linkable(a.URL) {
 					continue
 				}
 				title := a.Title
@@ -91,12 +92,10 @@ func renderCardBlocks(blocks []json.RawMessage, p, h *strings.Builder) {
 		text := rawString(block["text"])
 		switch rawString(block["type"]) {
 		case "TextBlock":
-			weight := rawString(block["weight"])
-			if weight == "bolder" {
-				p.WriteString(cardTextPlain(text) + "\n")
+			p.WriteString(cardTextPlain(text) + "\n")
+			if rawString(block["weight"]) == "bolder" {
 				h.WriteString("<p><b>" + cardTextHTML(text) + "</b></p>")
 			} else {
-				p.WriteString(cardTextPlain(text) + "\n")
 				h.WriteString("<p>" + cardTextHTML(text) + "</p>")
 			}
 		case "FactSet":
@@ -106,7 +105,7 @@ func renderCardBlocks(blocks []json.RawMessage, p, h *strings.Builder) {
 			}
 			if json.Unmarshal(block["facts"], &facts) == nil {
 				for _, f := range facts {
-					p.WriteString(f.Title + ": " + f.Value + "\n")
+					p.WriteString(f.Title + ": " + cardTextPlain(f.Value) + "\n")
 					h.WriteString("<p><b>" + html.EscapeString(f.Title) + ":</b> " + cardTextHTML(f.Value) + "</p>")
 				}
 			}
@@ -139,13 +138,26 @@ func cardTextPlain(text string) string {
 
 // cardTextHTML renders a card TextBlock's markdown-lite text as Matrix HTML:
 // Skype mention spans become their display name, the rest is escaped, then
-// **bold** and [text](url) links are re-applied.
+// **bold** and [text](url) links to web and mail addresses are re-applied.
 func cardTextHTML(text string) string {
 	text = mentionSpanRe.ReplaceAllString(text, "$1")
 	text = html.EscapeString(text)
 	text = boldRe.ReplaceAllString(text, "<b>$1</b>")
-	text = mdLinkRe.ReplaceAllString(text, `<a href="$2">$1</a>`)
+	text = mdLinkRe.ReplaceAllStringFunc(text, func(link string) string {
+		m := mdLinkRe.FindStringSubmatch(link)
+		// The text is escaped, so a < or > in the URL can only be a <b> tag from the bold pass.
+		if len(m) != 3 || strings.ContainsAny(m[2], "<>") || !linkable(html.UnescapeString(m[2])) {
+			return link
+		}
+		return `<a href="` + m[2] + `">` + m[1] + `</a>`
+	})
 	return strings.ReplaceAll(text, "\n", "<br>")
+}
+
+// linkable reports whether a card URL may become a link: web and mail addresses, never javascript: or data:.
+func linkable(raw string) bool {
+	u, err := url.Parse(raw)
+	return err == nil && (u.Scheme == "https" || u.Scheme == "http" || u.Scheme == "mailto")
 }
 
 func rawString(raw json.RawMessage) string {

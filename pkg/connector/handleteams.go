@@ -711,6 +711,7 @@ func (t *TeamsClient) convertIncomingMessage(
 		}}}, nil
 	}
 	content := msteams.ReplaceInlineEmojis(data.Content)
+	replyParent := msteams.ExtractReplyParent(content)
 	// Cards arrive under several message types, so the content decides, not data.MessageType.
 	if plain, cardHTML, ok := msteams.RenderSwiftCards(content); ok {
 		cardContent := &event.MessageEventContent{MsgType: event.MsgText, Body: plain}
@@ -718,15 +719,14 @@ func (t *TeamsClient) convertIncomingMessage(
 			cardContent.Format = event.FormatHTML
 			cardContent.FormattedBody = cardHTML
 		}
-		return &bridgev2.ConvertedMessage{Parts: []*bridgev2.ConvertedMessagePart{{
+		return inThread(&bridgev2.ConvertedMessage{Parts: []*bridgev2.ConvertedMessagePart{{
 			Type:    event.EventMessage,
 			Content: cardContent,
-		}}}, nil
+		}}}, data, replyParent), nil
 	}
 	parts := t.convertAttachments(ctx, intent, content)
 	parts = append(parts, t.convertSharedFiles(ctx, intent, data.SharedFiles)...)
 
-	replyParent := msteams.ExtractReplyParent(content)
 	body := msteams.StripReplyBlockquote(content)
 	body = msteams.StripAMSAttachments(body)
 	plain, html, mentioned := t.renderTeamsHTML(ctx, data.ThreadID, body, data.Mentions)
@@ -758,7 +758,11 @@ func (t *TeamsClient) convertIncomingMessage(
 			p.ID = networkid.PartID(strconv.Itoa(i))
 		}
 	}
-	out := &bridgev2.ConvertedMessage{Parts: parts}
+	return inThread(&bridgev2.ConvertedMessage{Parts: parts}, data, replyParent), nil
+}
+
+// inThread places a converted message in its channel thread and under the message it quotes.
+func inThread(out *bridgev2.ConvertedMessage, data *msteams.Message, replyParent string) *bridgev2.ConvertedMessage {
 	if data.ParentID != "" {
 		rootID := teamsid.MakeMessageID(data.ThreadID, data.ParentID)
 		out.ThreadRoot = &rootID
@@ -767,7 +771,7 @@ func (t *TeamsClient) convertIncomingMessage(
 		replyID := teamsid.MakeMessageID(data.ThreadID, replyParent)
 		out.ReplyTo = &networkid.MessageOptionalPartID{MessageID: replyID}
 	}
-	return out, nil
+	return out
 }
 
 // renderTeamsHTML converts Teams HTML to (plain, html, mentioned MXIDs).
