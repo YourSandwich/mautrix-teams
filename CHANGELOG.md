@@ -6,6 +6,12 @@ Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+### Added
+
+- Adaptive cards that bots, workflows and apps post in Teams show in Matrix as
+  text with their facts and links, in their thread, instead of Teams' "card
+  unsupported" line (thanks to @coffee-the-dev).
+
 ## [34.0] - 2026-12-18
 
 Tracks mautrix-go `v0.34.0`.
