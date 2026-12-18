@@ -765,8 +765,9 @@ func (c *Client) fetchAMS(ctx context.Context, attachmentURL, skype string, limi
 		return nil, "", ErrNotFound
 	}
 	if resp.StatusCode >= 400 {
-		body, _ := io.ReadAll(io.LimitReader(resp.Body, 1024))
-		return nil, "", fmt.Errorf("ams fetch %s: %d %s", attachmentURL, resp.StatusCode, string(body))
+		body, _ := io.ReadAll(io.LimitReader(resp.Body, maxLoggedBodyBytes))
+		c.log.Debug().Int("status", resp.StatusCode).Str("body", loggableBody(body)).Msg("AMS refused a fetch")
+		return nil, "", fmt.Errorf("ams fetch %s: status %d", attachmentURL, resp.StatusCode)
 	}
 	data, err := readAtMost(resp.Body, limit)
 	if err != nil {
