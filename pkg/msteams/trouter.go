@@ -302,7 +302,8 @@ func (c *Client) runTrouter(conn *websocket.Conn, info *trouterInfo, endpoint st
 			return
 		}
 		c.logTrouterSessionEnd(err)
-		// A registration refused at connect ends the session before it is up, so a failing registrar keeps the backoff.
+		// A session that came up registered, so a failure after it (a renewal refused included) retries on the short
+		// wait; a registration refused at connect ends the session before it is up, so a failing registrar keeps it.
 		if up {
 			wait = trouterFirstWait
 		}
