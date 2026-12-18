@@ -75,7 +75,7 @@ jobs:
           # committed PKGBUILD ships SKIP placeholders.
           updpkgsums: true
           # Validate the PKGBUILD parses and sources download, but skip the Go
-          # build (libolm + several minutes of CI per release).
+          # build (several minutes of CI per release).
           test: true
           test_flags: --clean --cleanbuild --nodeps --nobuild
           # The action runs `git add --all`, so drop makepkg's work dirs and the

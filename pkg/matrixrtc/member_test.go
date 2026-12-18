@@ -21,11 +21,14 @@ import (
 	"io"
 	"net/http"
 	"net/http/httptest"
+	"slices"
 	"strings"
 	"sync"
 	"testing"
+	"time"
 
 	"maunium.net/go/mautrix"
+	"maunium.net/go/mautrix/event"
 )
 
 type fakeHomeserver struct {
@@ -103,6 +106,47 @@ func TestJoinAndLeave(t *testing.T) {
 	}
 	if f.bodies[2]["action"] != "send" {
 		t.Errorf("leave = %v", f.bodies[2])
+	}
+}
+
+func TestCallContentsOnTheWire(t *testing.T) {
+	f := &fakeHomeserver{delaySupport: true}
+	cli := newTestClient(t, f)
+	m, err := Join(context.Background(), cli, "!room:hs", "@ghost:hs", "TEAMSCALL", Transport{Type: "livekit", ServiceURL: "https://hs/livekit/jwt/"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = m.Leave(context.Background()) })
+	sent := time.UnixMilli(1790000000000)
+	for _, c := range []struct {
+		evt     event.Type
+		content map[string]any
+	}{
+		{NotificationEvent, NotificationContent("$member", sent)},
+		{NotificationEvent, RingContent("$member", sent, "@alice:hs")},
+		{DeclineEvent, DeclineContent("$ring")},
+	} {
+		if _, err := cli.SendMessageEvent(context.Background(), "!room:hs", c.evt, c.content); err != nil {
+			t.Fatal(err)
+		}
+	}
+	f.mu.Lock()
+	bodies := slices.Clone(f.bodies)
+	f.mu.Unlock()
+	if created, ok := bodies[1]["created_ts"].(float64); !ok || created <= 0 {
+		t.Errorf("membership created_ts = %v", bodies[1]["created_ts"])
+	}
+	delete(bodies[1], "created_ts")
+	for i, want := range []string{
+		`{}`,
+		`{"application":"m.call","call_id":"","device_id":"TEAMSCALL","expires":14400000,"foci_preferred":[{"livekit_service_url":"https://hs/livekit/jwt/","type":"livekit"}],"focus_active":{"focus_selection":"multi_sfu","type":"livekit"},"m.call.intent":"audio","membershipID":"@ghost:hs:TEAMSCALL","scope":"m.room"}`,
+		`{"lifetime":30000,"m.call.intent":"audio","m.relates_to":{"event_id":"$member","rel_type":"m.reference"},"notification_type":"notification","sender_ts":1790000000000}`,
+		`{"lifetime":60000,"m.call.intent":"audio","m.mentions":{"user_ids":["@alice:hs"]},"m.relates_to":{"event_id":"$member","rel_type":"m.reference"},"notification_type":"ring","sender_ts":1790000000000}`,
+		`{"m.relates_to":{"event_id":"$ring","rel_type":"m.reference"}}`,
+	} {
+		if got, _ := json.Marshal(bodies[i]); string(got) != want {
+			t.Errorf("body %d on the wire:\n%s\nwant\n%s", i, got, want)
+		}
 	}
 }
 

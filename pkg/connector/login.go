@@ -23,6 +23,7 @@ import (
 	"strings"
 	"time"
 
+	"go.mau.fi/util/l10n"
 	"maunium.net/go/mautrix/bridgev2"
 	"maunium.net/go/mautrix/bridgev2/database"
 	"maunium.net/go/mautrix/bridgev2/networkid"
@@ -43,18 +44,18 @@ const (
 func (tc *TeamsConnector) GetLoginFlows() []bridgev2.LoginFlow {
 	return []bridgev2.LoginFlow{
 		{
-			Name:        "Work or school account",
-			Description: "Log in with a work or school Microsoft account through Microsoft's device-code flow. Picks your default organisation when you have several.",
+			Name:        l10n.Unlocalized("Work or school account"),
+			Description: l10n.Unlocalized("Log in with a work or school Microsoft account through Microsoft's device-code flow. Picks your default organisation when you have several."),
 			ID:          LoginFlowIDDeviceCode,
 		},
 		{
-			Name:        "Work or school account (specific organisation)",
-			Description: "Like the work flow, but asks for a tenant GUID (or domain) first. Use this when you belong to several organisations and want to bridge one that isn't your default.",
+			Name:        l10n.Unlocalized("Work or school account (specific organisation)"),
+			Description: l10n.Unlocalized("Like the work flow, but asks for a tenant GUID (or domain) first. Use this when you belong to several organisations and want to bridge one that isn't your default."),
 			ID:          LoginFlowIDDeviceCodeTenant,
 		},
 		{
-			Name:        "Personal Microsoft account",
-			Description: "Log in with a personal account (Outlook.com, Hotmail, Live) as used by Teams free. Microsoft signs these in through a different app, so pick this flow for them.",
+			Name:        l10n.Unlocalized("Personal Microsoft account"),
+			Description: l10n.Unlocalized("Log in with a personal account (Outlook.com, Hotmail, Live) as used by Teams free. Microsoft signs these in through a different app, so pick this flow for them."),
 			ID:          LoginFlowIDDeviceCodePersonal,
 		},
 	}
@@ -95,13 +96,13 @@ func (l *TeamsDeviceCodeLogin) Start(ctx context.Context) (*bridgev2.LoginStep, 
 		return &bridgev2.LoginStep{
 			Type:         bridgev2.LoginStepTypeUserInput,
 			StepID:       LoginStepIDTenantPrompt,
-			Instructions: "Enter the Azure tenant GUID or verified domain (e.g. `contoso.onmicrosoft.com`) you want to sign into. Leave empty to fall back to your default tenant.",
+			Instructions: l10n.Unlocalized("Enter the Azure tenant GUID or verified domain (e.g. `contoso.onmicrosoft.com`) you want to sign into. Leave empty to fall back to your default tenant."),
 			UserInputParams: &bridgev2.LoginUserInputParams{
 				Fields: []bridgev2.LoginInputDataField{{
 					Type:        bridgev2.LoginInputFieldTypeUsername,
 					ID:          "tenant",
-					Name:        "Tenant",
-					Description: "Leave empty for `common`.",
+					Name:        l10n.Unlocalized("Tenant"),
+					Description: l10n.Unlocalized("Leave empty for `common`."),
 				}},
 			},
 		}, nil
@@ -145,7 +146,7 @@ func (l *TeamsDeviceCodeLogin) startDeviceCode(ctx context.Context) (*bridgev2.L
 	return &bridgev2.LoginStep{
 		Type:         bridgev2.LoginStepTypeDisplayAndWait,
 		StepID:       LoginStepIDDeviceCodePrompt,
-		Instructions: instr,
+		Instructions: l10n.Unlocalized(instr),
 		DisplayAndWaitParams: &bridgev2.LoginDisplayAndWaitParams{
 			Type: bridgev2.LoginDisplayTypeCode,
 			Data: resp.UserCode,
@@ -241,7 +242,7 @@ func (l *TeamsDeviceCodeLogin) Wait(ctx context.Context) (*bridgev2.LoginStep, e
 	return &bridgev2.LoginStep{
 		Type:         bridgev2.LoginStepTypeComplete,
 		StepID:       LoginStepIDComplete,
-		Instructions: fmt.Sprintf("Successfully logged into Teams as %s", remoteName),
+		Instructions: l10n.Unlocalized(fmt.Sprintf("Successfully logged into Teams as %s", remoteName)),
 		CompleteParams: &bridgev2.LoginCompleteParams{
 			UserLoginID: ul.ID,
 			UserLogin:   ul,

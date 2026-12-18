@@ -516,3 +516,52 @@ func TestReconnectKeepsTheLoginsAccountKind(t *testing.T) {
 		}
 	}
 }
+
+func TestStoredMetadataRowsKeepTheirShape(t *testing.T) {
+	for _, tc := range []struct {
+		meta  any
+		fresh func() any
+		row   string
+	}{
+		{&UserLoginMetadata{UserMRI: "8:orgid:00000000-0000-0000-0000-00000000000a", SkypeToken: "skype", AuthToken: "aad"},
+			func() any { return &UserLoginMetadata{} },
+			`{"user_mri":"8:orgid:00000000-0000-0000-0000-00000000000a","skype_token":"skype","auth_token":"aad"}`},
+		{&UserLoginMetadata{TenantID: "tenant", UserMRI: "8:jane.doe", DisplayName: "Jane Doe", SkypeToken: "skype", AuthToken: "aad",
+			RefreshToken: "refresh", ChatSvcBase: "https://chat.example", TenantName: "Example Org", TrouterEndpointID: "endpoint"},
+			func() any { return &UserLoginMetadata{} },
+			`{"tenant_id":"tenant","user_mri":"8:jane.doe","display_name":"Jane Doe","skype_token":"skype","auth_token":"aad","refresh_token":"refresh","chat_svc_base":"https://chat.example","tenant_name":"Example Org","trouter_endpoint_id":"endpoint"}`},
+		{&PortalMetadata{}, func() any { return &PortalMetadata{} }, `{}`},
+		{&PortalMetadata{ChatType: "group", TeamID: "19:team@thread.tacv2", IsMuted: true, UpcomingNotice: "$notice", UpcomingText: "Standup"},
+			func() any { return &PortalMetadata{} },
+			`{"chat_type":"group","team_id":"19:team@thread.tacv2","is_muted":true,"upcoming_notice":"$notice","upcoming_text":"Standup"}`},
+	} {
+		if row, err := (dbutil.JSON{Data: tc.meta}).Value(); err != nil || row != tc.row {
+			t.Errorf("stored row %v (%v), want %s", row, err, tc.row)
+		}
+		loaded := tc.fresh()
+		if err := (dbutil.JSON{Data: loaded}).Scan(tc.row); err != nil {
+			t.Fatalf("row %s: %v", tc.row, err)
+		}
+		if again, err := (dbutil.JSON{Data: loaded}).Value(); err != nil || again != tc.row {
+			t.Errorf("row %s loads and stores again as %v (%v)", tc.row, again, err)
+		}
+	}
+}
+
+func TestLoginFlowsAndTenantStepKeepTheirText(t *testing.T) {
+	var got []string
+	for _, flow := range (&TeamsConnector{}).GetLoginFlows() {
+		got = append(got, flow.Name.String())
+	}
+	if want := []string{"Work or school account", "Work or school account (specific organisation)", "Personal Microsoft account"}; !slices.Equal(got, want) {
+		t.Errorf("login flows %q, want %q", got, want)
+	}
+	step, err := (&TeamsDeviceCodeLogin{askForTenant: true}).Start(context.Background())
+	if err != nil {
+		t.Fatal(err)
+	}
+	field := step.UserInputParams.Fields[0]
+	if !strings.HasPrefix(step.Instructions.String(), "Enter the Azure tenant GUID") || field.Name.String() != "Tenant" || field.Description.String() != "Leave empty for `common`." {
+		t.Errorf("tenant step %q, field %q: %q", step.Instructions, field.Name, field.Description)
+	}
+}

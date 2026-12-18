@@ -16,16 +16,13 @@ jobs:
     runs-on: ubuntu-latest
     strategy:
       matrix:
-        go-version: ['1.26']
+        go-version: ['1.27']
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-go@v5
         with:
           go-version: ${{ matrix.go-version }}
           cache: true
-
-      - name: Install system dependencies
-        run: sudo apt-get update && sudo apt-get install -y libolm-dev libolm3
 
       - name: go vet
         run: go vet ./...

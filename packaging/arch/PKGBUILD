@@ -6,7 +6,6 @@ pkgdesc="A Matrix-Microsoft Teams puppeting bridge"
 arch=('x86_64' 'aarch64')
 url="https://github.com/YourSandwich/mautrix-teams"
 license=('AGPL-3.0-or-later')
-depends=('libolm')
 makedepends=('go' 'git')
 optdepends=('ffmpeg: voice message and video transcoding')
 backup=('etc/mautrix-teams/mautrix-teams.yaml'
