@@ -96,6 +96,7 @@ func (t *TeamsClient) syncChats(ctx context.Context) {
 		Msg("Synced chats from Teams")
 	if cfg.Presence.SyncTeamsPresence {
 		t.subscribePresence(ctx, chats)
+		go t.Client.PresenceRenewalLoop(ctx)
 	}
 	t.syncLiveMeetings(ctx, chats)
 }

@@ -28,22 +28,43 @@ import (
 	"go.mau.fi/mautrix-teams/pkg/teamsid"
 )
 
+func (t *TeamsClient) subscribePresence(ctx context.Context, chats []msteams.Chat) {
+	readThenSubscribe(ctx, presenceMRIs(chats, t.UserMRI), t.Client.GetPresence, t.setGhostPresence, t.Client.SubscribePresence)
+}
+
 // Direct-chat partners only: meeting rosters run into the hundreds, and each
 // change is a homeserver write.
-func (t *TeamsClient) subscribePresence(ctx context.Context, chats []msteams.Chat) {
+func presenceMRIs(chats []msteams.Chat, self string) []string {
 	var mris []string
 	for _, chat := range chats {
 		if chat.Type != msteams.ChatType1on1 {
 			continue
 		}
 		for _, m := range chat.Members {
-			if m.MRI != t.UserMRI && strings.HasPrefix(m.MRI, "8:orgid:") {
+			if m.MRI != self && strings.HasPrefix(m.MRI, "8:orgid:") {
 				mris = append(mris, m.MRI)
 			}
 		}
 	}
-	if err := t.Client.SubscribePresence(ctx, mris); err != nil {
-		zerolog.Ctx(ctx).Warn().Err(err).Int("count", len(mris)).Msg("Failed to subscribe to Teams presence")
+	return mris
+}
+
+// readThenSubscribe reads first because a subscription reports only the changes after it; without the read a ghost
+// shows no presence until the partner's next change.
+func readThenSubscribe(ctx context.Context, mris []string,
+	read func(context.Context, []string) ([]msteams.Presence, error),
+	apply func(context.Context, *msteams.Presence),
+	subscribe func(context.Context, []string) error) {
+	log := zerolog.Ctx(ctx)
+	current, err := read(ctx, mris)
+	if err != nil {
+		log.Warn().Err(err).Int("count", len(mris)).Msg("Failed to read Teams presence")
+	}
+	for i := range current {
+		apply(ctx, &current[i])
+	}
+	if err := subscribe(ctx, mris); err != nil {
+		log.Warn().Err(err).Int("count", len(mris)).Msg("Failed to subscribe to Teams presence")
 	}
 }
 
