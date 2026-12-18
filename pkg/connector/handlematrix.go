@@ -197,16 +197,17 @@ func (t *TeamsClient) matrixMediaToTeams(ctx context.Context, msg *bridgev2.Matr
 	if err != nil {
 		return "", nil, fmt.Errorf("upload to ams: %w", err)
 	}
+	src, objectID := html.EscapeString(att.URL), html.EscapeString(att.ID)
 	switch {
 	case strings.HasPrefix(contentType, "image/"):
 		return fmt.Sprintf(
 			`<p><img itemscope="image" style="vertical-align:bottom" src="%s" alt="%s" itemtype="http://schema.skype.com/AMSImage" id="%s" itemid="%s" href="%s" target-src="%s"></p>`,
-			att.URL, html.EscapeString(name), att.ID, att.ID, att.URL, att.URL,
+			src, html.EscapeString(name), objectID, objectID, src, src,
 		), nil, nil
 	case strings.HasPrefix(contentType, "video/"):
 		return videoTagHTML(att.URL, name, msg.Content.Info), nil, nil
 	}
-	return fmt.Sprintf(`<a href="%s">Voice message</a>`, att.URL), nil, nil
+	return `<a href="` + src + `">Voice message</a>`, nil, nil
 }
 
 func (t *TeamsClient) uploadFile(ctx context.Context, threadID, name string, data []byte) (*msteams.ChatFile, error) {
@@ -263,7 +264,7 @@ func videoTagHTML(url, name string, info *event.FileInfo) string {
 	}
 	return fmt.Sprintf(
 		`<video src="%s" itemscope="" itemtype="http://schema.skype.com/AMSVideo"%s>%s</video>`,
-		url, attrs, html.EscapeString(name),
+		html.EscapeString(url), attrs, html.EscapeString(name),
 	)
 }
 

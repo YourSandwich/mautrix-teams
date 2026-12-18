@@ -659,6 +659,9 @@ func (c *Client) uploadAMS(ctx context.Context, threadID, name, contentType stri
 	if err := json.Unmarshal(body, &obj); err != nil || obj.ID == "" {
 		return nil, fmt.Errorf("ams register: bad response %s", string(body))
 	}
+	if !IsAMSObjectID(obj.ID) {
+		return nil, errors.New("ams register: the answer's object id has no AMS object id's shape")
+	}
 
 	put, err := http.NewRequestWithContext(ctx, "PUT", base+"/v1/objects/"+obj.ID+"/content/"+uploadView, bytes.NewReader(data))
 	if err != nil {
@@ -843,10 +846,16 @@ func (c *Client) regionalCustomEmojiURL(objectID string) string {
 }
 
 func IsCustomEmojiID(objectID string) bool {
-	if objectID == "" || len(objectID) > 128 {
+	return IsAMSObjectID(objectID)
+}
+
+// IsAMSObjectID reports whether id has an AMS object id's shape, letters, digits and dashes up to 128 of them, so no
+// dot segment, slash, quote or bracket reaches a URL or an attribute through it.
+func IsAMSObjectID(id string) bool {
+	if id == "" || len(id) > 128 {
 		return false
 	}
-	for _, c := range []byte(objectID) {
+	for _, c := range []byte(id) {
 		if !(c == '-' || c >= '0' && c <= '9' || c >= 'A' && c <= 'Z' || c >= 'a' && c <= 'z') {
 			return false
 		}
