@@ -598,8 +598,9 @@ var (
 	mentionSpanPairPattern = regexp.MustCompile(`(?is)(<span[^>]*itemtype=["']http://schema\.skype\.com/Mention["'][^>]*itemid=["']([0-9]+)["'][^>]*>)([^<]*)</span>((?:\s|&nbsp;|&#160;)+)(<span[^>]*itemtype=["']http://schema\.skype\.com/Mention["'][^>]*itemid=["']([0-9]+)["'][^>]*>)([^<]*)</span>`)
 )
 
+// callJoinURL is the call's Teams join link, unescaped from the message's HTML once; each body escapes it as it needs.
 func callJoinURL(content string) string {
-	return teamsJoinURLPattern.FindString(content)
+	return html.UnescapeString(teamsJoinURLPattern.FindString(content))
 }
 
 func (t *TeamsClient) queueTypingEvent(ev msteams.Event) {

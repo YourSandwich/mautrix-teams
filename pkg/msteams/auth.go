@@ -937,6 +937,15 @@ func redirectInPaste(pasted string) (string, error) {
 	if end := strings.IndexFunc(found, func(r rune) bool { return unicode.IsSpace(r) || strings.ContainsRune(`>)]"'`, r) }); end >= 0 {
 		found = found[:end]
 	}
+	// A sentence's comma or semicolon after the address is no part of it, nor is a full stop after our own state,
+	// whose alphabet (RandomURLToken's) has no dot. A code may hold dots, so a full stop after one stays.
+	if cut, ok := strings.CutSuffix(found, ","); ok {
+		found = cut
+	} else if cut, ok := strings.CutSuffix(found, ";"); ok {
+		found = cut
+	} else if cut, ok := strings.CutSuffix(found, "."); ok && strings.HasPrefix(cut[strings.LastIndexAny(cut, "?&")+1:], "state=") {
+		found = cut
+	}
 	return found, nil
 }
 

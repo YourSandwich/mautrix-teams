@@ -688,10 +688,10 @@ func TestSharedFileLinkPartEscapesItsLink(t *testing.T) {
 func TestCallNoticeJoinLinkIsAnHTMLAttribute(t *testing.T) {
 	const join = `https://teams.microsoft.com/l/meetup-join/19%3ameeting@thread.v2/0?context=a\b&amp`
 	plain, formatted := formatCallNotice(&msteams.Message{MessageType: "ThreadActivity/CallStarted", Content: "<p>" + join + "</p>"}, "")
-	if want := "📞 Call started - join: " + join; plain != want {
+	if want := `📞 Call started - join: https://teams.microsoft.com/l/meetup-join/19%3ameeting@thread.v2/0?context=a\b&`; plain != want {
 		t.Errorf("plain %q, want %q", plain, want)
 	}
-	if want := `📞 Call started - <a href="https://teams.microsoft.com/l/meetup-join/19%3ameeting@thread.v2/0?context=a\b&amp;amp">Join in Teams</a>`; formatted != want {
+	if want := `📞 Call started - <a href="https://teams.microsoft.com/l/meetup-join/19%3ameeting@thread.v2/0?context=a\b&amp;">Join in Teams</a>`; formatted != want {
 		t.Errorf("formatted %q, want %q", formatted, want)
 	}
 }
