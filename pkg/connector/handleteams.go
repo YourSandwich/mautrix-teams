@@ -788,7 +788,7 @@ func (t *TeamsClient) convertIncomingMessage(
 	content := t.withCustomEmojiPictures(ctx, msteams.ReplaceInlineEmojis(data.Content))
 	replyParent := msteams.ExtractReplyParent(content)
 	// Cards arrive under several message types, so the content decides, not data.MessageType.
-	if plain, cardHTML, ok := msteams.RenderSwiftCards(content); ok {
+	if plain, cardHTML, ok := swiftCards(content); ok {
 		if part := textPart(plain, cardHTML); part != nil {
 			parts := []*bridgev2.ConvertedMessagePart{part}
 			t.keepEditRecord(ctx, data, parts)
@@ -801,7 +801,7 @@ func (t *TeamsClient) convertIncomingMessage(
 	body := msteams.StripReplyBlockquote(content)
 	body = msteams.StripAMSAttachments(body)
 	plain, html, mentioned := t.renderTeamsHTML(ctx, data.ThreadID, body, data.Mentions)
-	if cardPlain, cardHTML, ok := msteams.RenderPropertyCards(data.Properties["cards"]); ok {
+	if cardPlain, cardHTML, ok := propertyCards(data.Properties["cards"]); ok {
 		plain, html = withCards(plain, html, cardPlain, cardHTML)
 	}
 	if part := textPart(markImportance(plain, html, data.Properties)); part != nil {
@@ -839,6 +839,25 @@ func textPart(plain, htmlBody string) *bridgev2.ConvertedMessagePart {
 }
 
 // withCards puts a message's cards after its text; a text with no HTML form of its own is escaped for the HTML one.
+// swiftCards renders a message's SWIFT cards, or the line naming a card when it carries one the bridge cannot read;
+// "<swift" is the edit path's rule for a message that carries one (receivedEditRecord).
+func swiftCards(content string) (plain, htmlOut string, ok bool) {
+	if plain, htmlOut, ok = msteams.RenderSwiftCards(content); ok || !strings.Contains(strings.ToLower(content), "<swift") {
+		return plain, htmlOut, ok
+	}
+	plain, htmlOut = msteams.UnreadableCard()
+	return plain, htmlOut, true
+}
+
+// propertyCards renders properties.cards, or the line naming a card when they hold one the bridge cannot read.
+func propertyCards(cards any) (plain, htmlOut string, ok bool) {
+	if plain, htmlOut, ok = msteams.RenderPropertyCards(cards); ok || !carriesCards(cards) {
+		return plain, htmlOut, ok
+	}
+	plain, htmlOut = msteams.UnreadableCard()
+	return plain, htmlOut, true
+}
+
 func withCards(plain, htmlBody, cardPlain, cardHTML string) (string, string) {
 	if strings.TrimSpace(plain) == "" {
 		return cardPlain, cardHTML

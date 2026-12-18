@@ -153,6 +153,13 @@ func writeCardFallback(texts []string, p, h *strings.Builder) {
 	h.WriteString("<p><b>" + cardFallbackHeading + "</b> " + strings.Join(markup, " - ") + "</p>")
 }
 
+// UnreadableCard is the line a card shows as when the bridge cannot read it at all.
+func UnreadableCard() (plain, htmlOut string) {
+	var p, h strings.Builder
+	writeCardFallback(nil, &p, &h)
+	return strings.TrimSuffix(p.String(), "\n"), h.String()
+}
+
 // cardTexts reads a card's texts and its first link the spec allows in document order, leaving out the card's own
 // actions, which render as links: at most maxCardTexts texts of maxCardTextBytes together, the last cut on a rune
 // boundary. One pass over the tokens; the decoder matches the delimiters and bounds the nesting.
