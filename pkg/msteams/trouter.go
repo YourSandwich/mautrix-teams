@@ -32,7 +32,6 @@ import (
 	"strings"
 	"sync/atomic"
 	"time"
-	"unicode"
 
 	"github.com/coder/websocket"
 )
@@ -1410,11 +1409,11 @@ const messagingAppID = "TeamsCDLWebWorker"
 // maxLoggedBodyBytes caps the part of an error answer's body a debug line shows.
 const maxLoggedBodyBytes = 512
 
-// loggableBody is an answer's body for a debug line, its control characters replaced (strings.Map also replaces
-// invalid UTF-8).
+// loggableBody is an answer's body for a debug line, its control and bidi characters replaced (strings.Map also
+// replaces invalid UTF-8).
 func loggableBody(body []byte) string {
 	return strings.Map(func(r rune) rune {
-		if unicode.IsControl(r) {
+		if ControlOrBidi(r) {
 			return '?'
 		}
 		return r

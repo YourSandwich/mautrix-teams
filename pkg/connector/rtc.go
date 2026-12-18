@@ -22,7 +22,6 @@ import (
 	"net/http"
 	"strings"
 	"time"
-	"unicode"
 
 	"github.com/rs/zerolog"
 	"maunium.net/go/mautrix/appservice"
@@ -211,8 +210,8 @@ func (t *TeamsClient) callStarterName(ctx context.Context, roomID id.RoomID, ver
 		// Also drops an earlier call's starter whose end notice never came.
 		t.setCallStarter(roomID, mri)
 	case callEndedVerb:
+		// Kept for every end notice and edit of this call, until the next start or the login leaving its calls.
 		mri = t.callStarters[roomID]
-		delete(t.callStarters, roomID)
 	}
 	t.liveCallsLock.Unlock()
 	if mri == "" {
@@ -224,9 +223,9 @@ func (t *TeamsClient) callStarterName(ctx context.Context, roomID id.RoomID, ver
 		log.Warn().Err(err).Msg("Failed to read the ghost of a call's starter")
 		return ""
 	}
-	// A name holding a line break could forge a line of the plain body.
+	// A name holding a line break could forge a line of the plain body, a bidi override reorder it.
 	if ghost == nil || ghost.Name == "" || ghost.Name == stripMRIPrefix(mri) ||
-		strings.ContainsFunc(ghost.Name, unicode.IsControl) {
+		strings.ContainsFunc(ghost.Name, msteams.ControlOrBidi) {
 		log.Debug().Str("initiator", mri).Msg("A call's starter has no name on the bridge")
 		return ""
 	}

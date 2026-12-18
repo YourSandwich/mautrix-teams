@@ -19,6 +19,7 @@ import (
 	"strconv"
 	"strings"
 	"time"
+	"unicode"
 )
 
 // ParseTeamsTime parses the two time representations Teams APIs mix in the
@@ -74,6 +75,12 @@ func DM1on1ThreadID(mriA, mriB string) string {
 		a, b = b, a
 	}
 	return "19:" + a + "_" + b + "@unq.gbl.spaces"
+}
+
+// ControlOrBidi reports a control character or a bidirectional one (Unicode's Bidi_Control, e.g. U+202E): either
+// can forge or reorder the line a name or a logged body shows on. Joiners and emoji tag characters are neither.
+func ControlOrBidi(r rune) bool {
+	return unicode.IsControl(r) || unicode.Is(unicode.Bidi_Control, r)
 }
 
 func firstNonEmpty(values ...string) string {

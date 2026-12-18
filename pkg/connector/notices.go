@@ -27,7 +27,6 @@ import (
 	"strconv"
 	"strings"
 	"time"
-	"unicode"
 
 	"github.com/rs/zerolog"
 	"maunium.net/go/mautrix/bridgev2/commands"
@@ -251,17 +250,17 @@ func meetingTitle(ev msteams.CalendarEvent) string {
 }
 
 // organizerName is the organiser's display name, "" when it is unknown or holds a
-// control character.
+// control or bidi character.
 func organizerName(ev msteams.CalendarEvent) string {
 	name := strings.TrimSpace(ev.Organizer)
-	if strings.ContainsFunc(name, unicode.IsControl) {
+	if strings.ContainsFunc(name, msteams.ControlOrBidi) {
 		return ""
 	}
 	return name
 }
 
 func controlToSpace(r rune) rune {
-	if unicode.IsControl(r) {
+	if msteams.ControlOrBidi(r) {
 		return ' '
 	}
 	return r

@@ -765,8 +765,8 @@ func TestCallNoticesNameTheStarterInBothOrders(t *testing.T) {
 		if got := liveNotice(ctx, t, client, portal, "Event/Call", callEndXML); got != "📞 Call ended by Alice Example" {
 			t.Errorf("%s: end notice %q, want it named", tc.name, got)
 		}
-		if got := liveNotice(ctx, t, client, portal, "ThreadActivity/CallEnded", ""); got != "📞 Call ended" {
-			t.Errorf("%s: a second end notice %q, want today's text", tc.name, got)
+		if got := liveNotice(ctx, t, client, portal, "ThreadActivity/CallEnded", ""); got != "📞 Call ended by Alice Example" {
+			t.Errorf("%s: a second end notice %q, want it named", tc.name, got)
 		}
 	}
 }
