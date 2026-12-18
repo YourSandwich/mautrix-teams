@@ -721,18 +721,17 @@ func readAtMost(body io.Reader, limit int64) ([]byte, error) {
 
 const maxCustomEmojiSize = 1 << 20
 
-func (c *Client) FetchCustomEmoji(ctx context.Context, objectID string) ([]byte, string, error) {
-	pattern := firstNonEmpty(c.cfg.Endpoints.CustomEmojiURL, DefaultCustomEmojiURL)
-	if pattern == "" {
-		return nil, "", ErrNoCustomEmojiURL
-	}
+// FetchCustomEmoji fetches the picture of an organisation's own emoji from src, the address its message gives, when
+// that names the same object on a Teams media host, else from this login's regional media service.
+func (c *Client) FetchCustomEmoji(ctx context.Context, objectID, src string) ([]byte, string, error) {
 	if !IsCustomEmojiID(objectID) {
 		return nil, "", fmt.Errorf("%w: %q", ErrCustomEmojiID, objectID)
 	}
+	address := c.customEmojiURL(objectID, src)
 	var data []byte
 	err := c.withSkypeRetry(ctx, func(skype string) error {
 		var err error
-		data, _, err = c.fetchAMS(ctx, strings.ReplaceAll(pattern, "<id>", objectID), skype, maxCustomEmojiSize)
+		data, _, err = c.fetchAMS(ctx, address, skype, maxCustomEmojiSize)
 		return err
 	})
 	if errors.Is(err, ErrTooLarge) {
@@ -747,6 +746,17 @@ func (c *Client) FetchCustomEmoji(ctx context.Context, objectID string) ([]byte,
 	default:
 		return nil, "", fmt.Errorf("%w: %s", ErrCustomEmojiNotPicture, mimeType)
 	}
+}
+
+func (c *Client) customEmojiURL(objectID, src string) string {
+	if u, err := url.Parse(src); err == nil && u.Scheme == "https" && u.User == nil && hasAMSHostSuffix(u.Hostname()) &&
+		strings.HasPrefix(u.EscapedPath(), "/v1/objects/"+objectID+"/views/") {
+		return src
+	}
+	if pattern := c.cfg.Endpoints.CustomEmojiURL; pattern != "" {
+		return strings.ReplaceAll(pattern, "<id>", objectID)
+	}
+	return firstNonEmpty(c.amsBaseURL(), c.cfg.Endpoints.AMSBase, DefaultAMSBase) + "/v1/objects/" + objectID + "/views/imgt2_anim"
 }
 
 func IsCustomEmojiID(objectID string) bool {

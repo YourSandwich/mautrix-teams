@@ -19,7 +19,6 @@ package connector
 import (
 	"bytes"
 	"context"
-	"errors"
 	"fmt"
 	"html"
 	"image"
@@ -107,13 +106,13 @@ func (t *TeamsClient) reactionLoop(ctx context.Context, handle func(context.Cont
 	}
 }
 
-func (t *TeamsClient) queueReactionSync(ctx context.Context, ev msteams.Event) {
-	if sync := t.reactionSync(ctx, ev); sync != nil {
+func (t *TeamsClient) queueReactionSync(_ context.Context, ev msteams.Event) {
+	if sync := t.reactionSync(ev); sync != nil {
 		t.Main.br.QueueRemoteEvent(t.UserLogin, sync)
 	}
 }
 
-func (t *TeamsClient) reactionSync(ctx context.Context, ev msteams.Event) *simplevent.ReactionSync {
+func (t *TeamsClient) reactionSync(ev msteams.Event) *simplevent.ReactionSync {
 	if ev.Message == nil || ev.ThreadID == "" || ev.Message.ID == "" {
 		return nil
 	}
@@ -129,7 +128,6 @@ func (t *TeamsClient) reactionSync(ctx context.Context, ev msteams.Event) *simpl
 			entry = &bridgev2.ReactionSyncUser{}
 			users[uid] = entry
 		}
-		emoji, extra := t.reactionEmoji(ctx, r.Type)
 		entry.Reactions = append(entry.Reactions, &bridgev2.BackfillReaction{
 			Timestamp: r.Time,
 			Sender: bridgev2.EventSender{
@@ -137,9 +135,8 @@ func (t *TeamsClient) reactionSync(ctx context.Context, ev msteams.Event) *simpl
 				SenderLogin: teamsid.MakeUserLoginID(r.UserID),
 				IsFromMe:    r.UserID == t.UserMRI,
 			},
-			EmojiID:      networkid.EmojiID(r.Type),
-			Emoji:        emoji,
-			ExtraContent: extra,
+			EmojiID: networkid.EmojiID(r.Type),
+			Emoji:   msteams.DecodeReactionKey(r.Type),
 		})
 	}
 	return &simplevent.ReactionSync{
@@ -154,19 +151,6 @@ func (t *TeamsClient) reactionSync(ctx context.Context, ev msteams.Event) *simpl
 
 func customEmojiPictureKey(objectID string) database.Key {
 	return database.Key("custom_emoji_picture:" + objectID)
-}
-
-func (t *TeamsClient) reactionEmoji(ctx context.Context, key string) (string, map[string]any) {
-	text := msteams.DecodeReactionKey(key)
-	name, objectID, custom := strings.Cut(key, ";")
-	if !custom || name == "" || !msteams.IsCustomEmojiID(objectID) {
-		return text, nil
-	}
-	picture := t.customEmojiPicture(ctx, key, objectID)
-	if picture == "" {
-		return text, nil
-	}
-	return string(picture), map[string]any{"com.beeper.reaction.shortcode": text}
 }
 
 type customEmojiFetches struct {
@@ -208,13 +192,13 @@ func (f *customEmojiFetches) end(objectID string, failed bool) {
 	}
 }
 
-func (t *TeamsClient) customEmojiPicture(ctx context.Context, key, objectID string) id.ContentURIString {
+func (t *TeamsClient) customEmojiPicture(ctx context.Context, name, objectID, src string) id.ContentURIString {
 	fetches := &t.Main.customEmoji
 	for {
 		fetch, wait := fetches.begin(objectID)
 		switch {
 		case fetch:
-			picture, failed := t.fetchCustomEmojiPicture(ctx, key, objectID)
+			picture, failed := t.fetchCustomEmojiPicture(ctx, name, objectID, src)
 			fetches.end(objectID, failed)
 			return picture
 		case wait == nil:
@@ -230,16 +214,15 @@ func (t *TeamsClient) customEmojiPicture(ctx context.Context, key, objectID stri
 
 const customEmojiTimeout = 5 * time.Second
 
-func (t *TeamsClient) fetchCustomEmojiPicture(ctx context.Context, key, objectID string) (picture id.ContentURIString, failed bool) {
+func (t *TeamsClient) fetchCustomEmojiPicture(ctx context.Context, name, objectID, src string) (picture id.ContentURIString, failed bool) {
 	kv := t.Main.br.DB.KV
 	if stored := id.ContentURIString(kv.Get(ctx, customEmojiPictureKey(objectID))); stored != "" {
 		return stored, false
 	}
 	fetchCtx, cancel := context.WithTimeout(ctx, customEmojiTimeout)
 	defer cancel()
-	data, mimeType, err := t.Client.FetchCustomEmoji(fetchCtx, objectID)
+	data, mimeType, err := t.Client.FetchCustomEmoji(fetchCtx, objectID, src)
 	if err == nil {
-		name, _, _ := strings.Cut(key, ";")
 		if picture, _, err = t.Main.br.Bot.UploadMedia(fetchCtx, "", data, name, mimeType); err != nil {
 			err = fmt.Errorf("upload: %w", err)
 		}
@@ -251,12 +234,34 @@ func (t *TeamsClient) fetchCustomEmojiPicture(ctx context.Context, key, objectID
 	case ctx.Err() != nil:
 		return "", false
 	}
-	level := zerolog.WarnLevel
-	if errors.Is(err, msteams.ErrNoCustomEmojiURL) {
-		level = zerolog.DebugLevel
-	}
-	zerolog.Ctx(ctx).WithLevel(level).Err(err).Str("emoji_key", key).Msg("Showing an organisation's own emoji as its name")
+	zerolog.Ctx(ctx).Warn().Err(err).Str("emoji_key", name+";"+objectID).Msg("Showing an organisation's own emoji as its name")
 	return "", true
+}
+
+// maxNewPicturesPerMessage caps the pictures one message fetches; the others show as their name until seen again.
+const maxNewPicturesPerMessage = 8
+
+// withCustomEmojiPictures shows each organisation's own emoji of a message as its picture, with ":name:" as its text
+// alternative, or as ":name:" alone when the picture is not had; one message waits at most customEmojiTimeout.
+func (t *TeamsClient) withCustomEmojiPictures(ctx context.Context, body string) string {
+	ctx, cancel := context.WithTimeout(ctx, customEmojiTimeout)
+	defer cancel()
+	fetched := 0
+	return msteams.ReplaceCustomEmojis(body, func(name, objectID, src string) string {
+		shown := html.EscapeString(":" + name + ":")
+		if !msteams.IsCustomEmojiID(objectID) {
+			return shown
+		}
+		picture := id.ContentURIString(t.Main.br.DB.KV.Get(ctx, customEmojiPictureKey(objectID)))
+		if picture == "" && fetched < maxNewPicturesPerMessage {
+			fetched++
+			picture = t.customEmojiPicture(ctx, name, objectID, src)
+		}
+		if picture == "" {
+			return shown
+		}
+		return `<img data-mx-emoticon src="` + html.EscapeString(string(picture)) + `" alt="` + shown + `" title="` + shown + `" height="32">`
+	})
 }
 
 func (t *TeamsClient) queueChatUpdate(ev msteams.Event) {
@@ -721,7 +726,7 @@ func (t *TeamsClient) convertIncomingMessage(
 			Content: content,
 		}}}, nil
 	}
-	content := msteams.ReplaceInlineEmojis(data.Content)
+	content := t.withCustomEmojiPictures(ctx, msteams.ReplaceInlineEmojis(data.Content))
 	replyParent := msteams.ExtractReplyParent(content)
 	// Cards arrive under several message types, so the content decides, not data.MessageType.
 	if plain, cardHTML, ok := msteams.RenderSwiftCards(content); ok {

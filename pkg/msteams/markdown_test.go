@@ -39,6 +39,36 @@ func TestInlineEmojiNotAnAttachment(t *testing.T) {
 	}
 }
 
+func TestReplaceCustomEmojisPassesNameObjectAndSource(t *testing.T) {
+	body := `<p>a <img alt="thank you" itemid="thank&amp;you;0-weu-d1-0123" itemtype="http://schema.skype.com/CustomEmoji" ` +
+		`src="https://eu-prod.asyncgw.teams.microsoft.com/v1/objects/0-weu-d1-0123/views/imgt2_anim?a=1&amp;b=2"> b ` +
+		`<img itemtype='http://schema.skype.com/CustomEmoji' alt='party'> c <img itemtype="http://schema.skype.com/CustomEmoji"> ` +
+		`<img itemtype="http://schema.skype.com/Emoji" alt="😉" itemid="wink"> <img src="https://example.org/x.png"></p>`
+	var seen []string
+	out := ReplaceCustomEmojis(body, func(name, objectID, src string) string {
+		seen = append(seen, name+"|"+objectID+"|"+src)
+		return "[" + name + "]"
+	})
+	want := []string{
+		"thank&you|0-weu-d1-0123|https://eu-prod.asyncgw.teams.microsoft.com/v1/objects/0-weu-d1-0123/views/imgt2_anim?a=1&b=2",
+		"party||", "emoji||",
+	}
+	if strings.Join(seen, "\n") != strings.Join(want, "\n") {
+		t.Errorf("replace saw\n%s\nwant\n%s", strings.Join(seen, "\n"), strings.Join(want, "\n"))
+	}
+	if wantOut := `<p>a [thank&you] b [party] c [emoji] <img itemtype="http://schema.skype.com/Emoji" alt="😉" itemid="wink"> <img src="https://example.org/x.png"></p>`; out != wantOut {
+		t.Errorf("out %q, want %q", out, wantOut)
+	}
+}
+
+func TestHTMLToMatrixPlainKeepsCustomEmoticonsAlt(t *testing.T) {
+	plain, _ := HTMLToMatrix(`<p>nice <img data-mx-emoticon src="mxc://example.org/a" alt=":a&amp;b:" height="32"> work ` +
+		`<img src="mxc://example.org/c" alt="a picture"> <img data-mx-emoticon src="mxc://example.org/d"></p>`)
+	if want := "nice :a&b: work"; plain != want {
+		t.Errorf("plain %q, want %q", plain, want)
+	}
+}
+
 // TestStickerStillExtracted confirms the regex split didn't accidentally drop
 // real standalone image types. Stickers/Giphy/FlikMsg still become parts.
 func TestStickerStillExtracted(t *testing.T) {

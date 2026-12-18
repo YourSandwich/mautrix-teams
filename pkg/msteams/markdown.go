@@ -54,6 +54,8 @@ var (
 	// separate image part.
 	stickerImgRegex  = regexp.MustCompile(`(?is)<img[^>]+itemtype=["']http://schema\.skype\.com/(?:Sticker|Giphy|FlikMsgPreview|VideoMsg)["'][^>]*>`)
 	inlineEmojiRegex = regexp.MustCompile(`(?is)<img[^>]+itemtype=["']http://schema\.skype\.com/(?:Emoji|EmojiAsImage)["'][^>]*>`)
+	customEmojiRegex = regexp.MustCompile(`(?is)<img[^>]+itemtype=["']http://schema\.skype\.com/CustomEmoji["'][^>]*>`)
+	attrItemIDRegex  = regexp.MustCompile(`(?i)\bitemid=["']([^"']+)["']`)
 	amsFileRegex     = regexp.MustCompile(`(?is)<URIObject[^>]+type=["']File\.[^"']+["'][^>]*>.*?</URIObject>`)
 	// amsAnchorRegex catches Teams voice messages and other anchor-wrapped
 	// attachments: <a href=".../v1/objects/<id>/views/original">Voice message</a>.
@@ -223,6 +225,21 @@ func ReplaceInlineEmojis(body string) string {
 	})
 }
 
+// ReplaceCustomEmojis rewrites each organisation's own emoji, an <img itemtype=".../CustomEmoji"
+// itemid="<name>;<objectid>">, to what replace returns for its name, object id and src, all unescaped.
+func ReplaceCustomEmojis(body string, replace func(name, objectID, src string) string) string {
+	return customEmojiRegex.ReplaceAllStringFunc(body, func(match string) string {
+		name, objectID, _ := strings.Cut(htmlpkg.UnescapeString(firstSubmatch(attrItemIDRegex, match)), ";")
+		if name == "" {
+			name = htmlpkg.UnescapeString(firstSubmatch(attrAltRegex, match))
+		}
+		if name == "" {
+			name = "emoji"
+		}
+		return replace(name, objectID, htmlpkg.UnescapeString(firstSubmatch(attrSrcRegex, match)))
+	})
+}
+
 func firstSubmatch(re *regexp.Regexp, s string) string {
 	m := re.FindStringSubmatch(s)
 	if len(m) < 2 {
@@ -316,13 +333,39 @@ func stripHTML(in string) string {
 		case html.TextToken:
 			b.WriteString(string(tok.Text()))
 		case html.StartTagToken, html.EndTagToken, html.SelfClosingTagToken:
-			name, _ := tok.TagName()
+			name, hasAttr := tok.TagName()
 			switch string(name) {
 			case "br", "p", "div", "li", "tr":
 				b.WriteByte('\n')
+			case "img":
+				if tt != html.EndTagToken && hasAttr {
+					b.WriteString(htmlpkg.EscapeString(emoticonAlt(tok)))
+				}
 			}
 		}
 	}
+}
+
+// emoticonAlt is the alt text of a Matrix custom emoticon <img data-mx-emoticon>, "" for any other image.
+func emoticonAlt(tok *html.Tokenizer) string {
+	var alt string
+	emoticon := false
+	for {
+		key, val, more := tok.TagAttr()
+		switch string(key) {
+		case "data-mx-emoticon":
+			emoticon = true
+		case "alt":
+			alt = string(val)
+		}
+		if !more {
+			break
+		}
+	}
+	if !emoticon {
+		return ""
+	}
+	return alt
 }
 
 func collapseWhitespace(in string) string {

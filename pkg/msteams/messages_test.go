@@ -1053,10 +1053,12 @@ func TestFetchCustomEmoji(t *testing.T) {
 	}
 	var requests int
 	var body []byte
+	var path string
 	status := http.StatusOK
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		requests++
-		if r.URL.Path != "/v1/objects/"+objectID+"/views/emoji" || r.Header.Get("Authorization") != "skype_token skype-value" {
+		path = r.URL.Path
+		if r.Header.Get("Authorization") != "skype_token skype-value" {
 			t.Errorf("request %s with %q", r.URL.Path, r.Header.Get("Authorization"))
 		}
 		w.WriteHeader(status)
@@ -1077,12 +1079,15 @@ func TestFetchCustomEmoji(t *testing.T) {
 		return c
 	}
 	ctx := context.Background()
-	if _, _, err := newClient("").FetchCustomEmoji(ctx, objectID); !errors.Is(err, ErrNoCustomEmojiURL) || requests != 0 {
-		t.Errorf("no pattern: %v after %d requests", err, requests)
+	body = png(64)
+	if data, _, err := newClient("").FetchCustomEmoji(ctx, objectID, ""); err != nil || len(data) != 64 || requests != 1 ||
+		path != "/v1/objects/"+objectID+"/views/imgt2_anim" {
+		t.Errorf("the media service's own address: %v, %d bytes after %d requests to %s", err, len(data), requests, path)
 	}
+	requests = 0
 	c := newClient(srv.URL + "/v1/objects/<id>/views/emoji")
 	for _, bad := range []string{"", "../../v1/users/me", "0-weu-d1-0123?x=1", strings.Repeat("a", 129)} {
-		if _, _, err := c.FetchCustomEmoji(ctx, bad); !errors.Is(err, ErrCustomEmojiID) || requests != 0 {
+		if _, _, err := c.FetchCustomEmoji(ctx, bad, ""); !errors.Is(err, ErrCustomEmojiID) || requests != 0 {
 			t.Errorf("id %q: %v after %d requests", bad, err, requests)
 		}
 	}
@@ -1099,10 +1104,10 @@ func TestFetchCustomEmoji(t *testing.T) {
 		{"no such object", http.StatusNotFound, nil, ErrNotFound},
 	} {
 		requests, status, body = 0, tc.status, tc.body
-		data, mimeType, err := c.FetchCustomEmoji(ctx, objectID)
+		data, mimeType, err := c.FetchCustomEmoji(ctx, objectID, "")
 		switch {
-		case requests != 1:
-			t.Errorf("%s: %d requests", tc.name, requests)
+		case requests != 1 || path != "/v1/objects/"+objectID+"/views/emoji":
+			t.Errorf("%s: %d requests to %s", tc.name, requests, path)
 		case tc.status == http.StatusForbidden:
 			if err == nil {
 				t.Errorf("%s: no error", tc.name)
@@ -1113,6 +1118,31 @@ func TestFetchCustomEmoji(t *testing.T) {
 			}
 		case err != nil || mimeType != "image/png" || len(data) != maxCustomEmojiSize:
 			t.Errorf("%s: %v, %s of %d bytes", tc.name, err, mimeType, len(data))
+		}
+	}
+}
+
+func TestCustomEmojiURLTakesTheMessagesOwnAddress(t *testing.T) {
+	const object = "0-weu-d1-0123456789abcdef0123456789abcdef"
+	own := "https://eu-prod.asyncgw.teams.microsoft.com/v1/objects/" + object + "/views/imgt2_anim"
+	regional := "https://at-prod.asyncgw.teams.microsoft.com/v1/objects/" + object + "/views/imgt2_anim"
+	c, err := NewClient(ClientConfig{UserMRI: "8:orgid:me", Endpoints: Endpoints{AMSBase: "https://at-prod.asyncgw.teams.microsoft.com"}, Logger: zerolog.Nop()})
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = c.Close() })
+	for _, tc := range []struct{ name, src, want string }{
+		{"the message's own address", own, own},
+		{"none", "", regional},
+		{"another host", "https://media.example.org/v1/objects/" + object + "/views/imgt2_anim", regional},
+		{"a Teams host's look-alike", "https://eu-prod.asyncgw.teams.microsoft.com.example.org/v1/objects/" + object + "/views/x", regional},
+		{"plain http", "http://eu-prod.asyncgw.teams.microsoft.com/v1/objects/" + object + "/views/imgt2_anim", regional},
+		{"a user part", "https://someone@eu-prod.asyncgw.teams.microsoft.com/v1/objects/" + object + "/views/imgt2_anim", regional},
+		{"another object", "https://eu-prod.asyncgw.teams.microsoft.com/v1/objects/0-other/views/imgt2_anim", regional},
+		{"the object as a prefix", "https://eu-prod.asyncgw.teams.microsoft.com/v1/objects/" + object + "x/views/imgt2_anim", regional},
+	} {
+		if got := c.customEmojiURL(object, tc.src); got != tc.want {
+			t.Errorf("%s: %s, want %s", tc.name, got, tc.want)
 		}
 	}
 }

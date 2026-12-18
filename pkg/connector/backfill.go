@@ -135,11 +135,11 @@ func (t *TeamsClient) wrapBackfillMessage(ctx context.Context, portal *bridgev2.
 		},
 		ID:        teamsid.MakeMessageID(m.ThreadID, m.ID),
 		Timestamp: m.Created,
-		Reactions: t.backfillReactionsFor(ctx, m),
+		Reactions: backfillReactionsFor(m),
 	}
 }
 
-func (t *TeamsClient) backfillReactionsFor(ctx context.Context, m *msteams.Message) []*bridgev2.BackfillReaction {
+func backfillReactionsFor(m *msteams.Message) []*bridgev2.BackfillReaction {
 	if len(m.Reactions) == 0 {
 		return nil
 	}
@@ -148,16 +148,14 @@ func (t *TeamsClient) backfillReactionsFor(ctx context.Context, m *msteams.Messa
 		if r.UserID == "" || r.Type == "" {
 			continue
 		}
-		emoji, extra := t.reactionEmoji(ctx, r.Type)
 		out = append(out, &bridgev2.BackfillReaction{
 			Timestamp: r.Time,
 			Sender: bridgev2.EventSender{
 				Sender:      teamsid.MakeUserID(r.UserID),
 				SenderLogin: teamsid.MakeUserLoginID(r.UserID),
 			},
-			EmojiID:      networkid.EmojiID(r.Type),
-			Emoji:        emoji,
-			ExtraContent: extra,
+			EmojiID: networkid.EmojiID(r.Type),
+			Emoji:   msteams.DecodeReactionKey(r.Type),
 		})
 	}
 	return out
