@@ -11,7 +11,10 @@ Versioning](https://semver.org/spec/v2.0.0.html).
 - An organisation's own emoji in a Teams message shows in Matrix as its
   picture, in clients that show inline custom emoji. In other clients, a
   message holding nothing but such emoji shows each emoji's name, and other
-  messages show as before.
+  messages show as before. The picture is fetched only from that emoji's own
+  address on a Teams media host, or from your region's media service when that
+  fails; a picture that could not be fetched shows as the emoji's name and is
+  tried again after ten minutes.
 - A call notice in a group or meeting chat names who started the call when the
   bridge knows it: the bridge learns it from the meeting's live state, which it
   reads with `calls.element_call` on. Otherwise the notice reads as before.
@@ -46,9 +49,10 @@ Versioning](https://semver.org/spec/v2.0.0.html).
   notice saying the message was not changed in Teams and why, a plain-text one
   too, since the bridge cannot tell whether it carried a quote; this fades as
   older messages are no longer edited.
-- An edit from Matrix of a message that carries a card is refused with that
-  notice too: the bridge cannot send a card again, and a Teams edit without it
-  would delete it.
+- An edit from Matrix of a message that carries a card, a sticker, a GIF, a
+  video message or a bare link to a file is refused with that notice too: the
+  bridge cannot send such a part again, and a Teams edit without it would
+  delete it.
 - A Teams card nested more than eight levels deep now shows as its card line
   ("Card:" with its text and link) instead of its full text: each level costs
   the bridge another read of the card, and real cards nest a few.
@@ -77,6 +81,9 @@ Versioning](https://semver.org/spec/v2.0.0.html).
   uploads the logo (the first start, or when its cached copy
   `mautrix-teams.icon.<hash>` in the working directory is gone). A set key, or
   `remove`, is never overridden.
+- Links in adaptive cards follow the same rule as links in messages: ftp and
+  magnet addresses become links too, as the Matrix spec allows; javascript:,
+  data:, file: and other addresses stay text.
 
 ### Removed
 
@@ -108,13 +115,14 @@ Versioning](https://semver.org/spec/v2.0.0.html).
 - After every reconnect, the bridge catches up on the chats that changed while
   it was away, as it already did when Teams reported lost messages. It does so
   at most once every five minutes.
-- When Teams refused to renew the bridge's push registration, or refused it
-  when the connection was made, Teams messages stopped arriving in Matrix until
-  the bridge was restarted or the connection dropped, with nothing shown. The
-  bridge now treats a refused registration like a dead connection: it
+- When Teams refused the bridge's push registration for messages, at its
+  renewal or when the connection was made, Teams messages stopped arriving in
+  Matrix until the bridge was restarted or the connection dropped, with nothing
+  shown. The bridge now treats such a refusal like a dead connection: it
   reconnects, registers again and catches up on the chats that changed. While
   the registration keeps failing, it waits longer between tries, up to five
-  minutes.
+  minutes. A refused registration for calls is logged and tried again at the
+  next registration, and messages keep flowing.
 - Every failed registration is now logged with the step that failed and the
   status Teams answered; the answer's text is kept to the debug log.
 - Mute, raise hand, lobby admit and deny, screen sharing and hang-up in a Teams
@@ -132,8 +140,11 @@ Versioning](https://semver.org/spec/v2.0.0.html).
   its subject, its join link and the names it carries; at debug the bridge
   logs the call's ids only.
 - Backfill no longer stops early in a long chat when the history holds an
-  empty stretch, and a message edited in Teams comes in once, in its place,
-  with its newest text.
+  empty stretch (it ends after ten empty history pages in a row), and a message
+  edited in Teams comes in once, in its place, with its newest text.
+- After the bridge was away, catching up on a chat no longer stops early when
+  an old message was edited in the meantime; the messages sent around that
+  edit come in too.
 - A reply from Matrix shows the quoted message's text in the Teams quote box
   instead of "…", also after the reply is edited, and carries the reference to
   the quoted message that Teams' own replies carry.
@@ -147,6 +158,26 @@ Versioning](https://semver.org/spec/v2.0.0.html).
   from the start instead of only after their next change, and the bridge
   renews its presence subscriptions every 30 minutes, so presence no longer
   goes stale while the connection stays up.
+- A picture in a Teams message that does not come from the homeserver (Matrix
+  shows pictures only from mxc:) is no longer lost: it becomes a link to its
+  address, named by its alt text or "image", or only its alt text when the
+  address is not one Matrix allows. Inside a link it shows as its alt text.
+  Organisation emoji are unchanged.
+- Signing in through the browser accepts the pasted address of the blank page
+  inside other text (after a space or an opening bracket or quote), without
+  its `https://`, and followed by the sentence's comma, semicolon or full stop;
+  a full stop right after the code is kept. The log names why a paste was
+  refused, never the paste.
+
+### Security
+
+- A link in a Teams message whose address the Matrix spec does not allow (any
+  scheme besides https, http, ftp, mailto and magnet, such as javascript:,
+  file:, data: or vbscript:, or a relative address) reaches Matrix as its text
+  alone, without the address.
+- A shared file's link and a call notice's join link are escaped in the
+  formatted message, and a shared file's link becomes a link only when it is a
+  web address; other addresses show as text.
 
 ## [34.1] - 2026-12-18
 
