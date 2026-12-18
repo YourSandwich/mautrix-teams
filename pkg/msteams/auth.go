@@ -832,15 +832,10 @@ func NewAuthCodeVerifier() (string, error) {
 	return base64.RawURLEncoding.EncodeToString(buf), nil
 }
 
-// authCodeRedirectURI is the standard "native client" redirect page: after
-// signing in, the browser lands on a blank page whose URL contains ?code=...,
-// which the user copies back into the bridge.
+// authCodeRedirectURI is Microsoft's native-client page; its address carries the code the user pastes back.
 const authCodeRedirectURI = "https://login.microsoftonline.com/common/oauth2/nativeclient"
 
-// AuthCodeURL builds an interactive authorization-code + PKCE sign-in URL for
-// the Teams clients. Use this instead of the device-code flow when the
-// tenant's Conditional Access policies block device-code grants but allow the
-// same interactive browser sign-in the Teams web client itself performs.
+// AuthCodeURL builds the browser sign-in URL of the authorization-code flow with an S256 PKCE challenge.
 func AuthCodeURL(tenant string, personal bool, verifier string) string {
 	switch {
 	case personal:
@@ -863,9 +858,7 @@ func AuthCodeURL(tenant string, personal bool, verifier string) string {
 	return fmt.Sprintf("https://login.microsoftonline.com/%s/oauth2/v2.0/authorize?%s", tenant, q.Encode())
 }
 
-// ExchangeAuthCode swaps an authorization code (taken from the redirect URL
-// the user pasted) for OAuth tokens, proving possession of the PKCE verifier
-// used when the sign-in URL was generated.
+// ExchangeAuthCode redeems a pasted authorization code with its PKCE verifier for OAuth tokens.
 func ExchangeAuthCode(ctx context.Context, httpClient *http.Client, tenant string, personal bool, code, verifier string) (*DeviceCodeToken, error) {
 	if httpClient == nil {
 		httpClient = http.DefaultClient

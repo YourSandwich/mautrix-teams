@@ -189,10 +189,7 @@ func (l *TeamsDeviceCodeLogin) Wait(ctx context.Context) (*bridgev2.LoginStep, e
 	return completeTeamsLogin(ctx, l.User, l.personal, tok)
 }
 
-// completeTeamsLogin turns OAuth tokens into a connected user login. Shared by
-// the device-code and browser (authorization-code) login flows; the personal
-// account's MRI comes from the Skype authz response, a work account's from the
-// id_token's oid claim.
+// completeTeamsLogin turns the OAuth tokens of either sign-in flow into a connected user login.
 func completeTeamsLogin(ctx context.Context, user *bridgev2.User, personal bool, tok *msteams.DeviceCodeToken) (*bridgev2.LoginStep, error) {
 	claims, err := msteams.ParseIDToken(tok.IDToken)
 	if err != nil {
@@ -298,9 +295,7 @@ func accountKind(id networkid.UserLoginID) string {
 	return "personal"
 }
 
-// TeamsAuthCodeLogin signs the user in interactively in their browser through
-// an authorization-code + PKCE flow, for tenants whose Conditional Access
-// policies block the device-code grant.
+// TeamsAuthCodeLogin signs in through the browser, for tenants that block the device-code grant.
 type TeamsAuthCodeLogin struct {
 	connector *TeamsConnector
 	User      *bridgev2.User
@@ -319,7 +314,7 @@ func (l *TeamsAuthCodeLogin) Start(ctx context.Context) (*bridgev2.LoginStep, er
 	l.verifier = verifier
 	loginURL := msteams.AuthCodeURL("", l.personal, verifier)
 	return &bridgev2.LoginStep{
-		Type: bridgev2.LoginStepTypeUserInput,
+		Type:   bridgev2.LoginStepTypeUserInput,
 		StepID: LoginStepIDAuthCodePrompt,
 		Instructions: l10n.Unlocalized(fmt.Sprintf(
 			"Open %s in a browser, sign in with your Microsoft account, and when the browser lands on a blank page afterwards, copy the full URL from the address bar and paste it here.",
