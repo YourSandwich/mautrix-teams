@@ -96,9 +96,17 @@ func (t *TeamsClient) syncChats(ctx context.Context) {
 		Msg("Synced chats from Teams")
 	if cfg.Presence.SyncTeamsPresence {
 		t.subscribePresence(ctx, chats)
-		go t.Client.PresenceRenewalLoop(ctx)
+		go t.runPresenceRenewal(ctx)
 	}
 	t.syncLiveMeetings(ctx, chats)
+}
+
+func (t *TeamsClient) runPresenceRenewal(ctx context.Context) {
+	if t.presenceRenewal != nil {
+		t.presenceRenewal(ctx)
+		return
+	}
+	t.Client.PresenceRenewalLoop(ctx)
 }
 
 func (t *TeamsClient) queueChatResync(chat *msteams.Chat, info *bridgev2.ChatInfo) {

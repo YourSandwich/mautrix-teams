@@ -72,6 +72,9 @@ type TeamsClient struct {
 	noticesLock sync.Mutex
 	noticesSet  chan struct{}
 	lastRead    *calendarRead
+
+	// presenceRenewal stands in for Client.PresenceRenewalLoop in this package's tests; nil runs the loop.
+	presenceRenewal func(context.Context)
 }
 
 var (
