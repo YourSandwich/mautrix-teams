@@ -29,9 +29,7 @@ import (
 
 const (
 	DefaultChatSvcBase = "https://apac.ng.msg.teams.microsoft.com"
-	DefaultAuthSvcBase = "https://teams.microsoft.com/api/authsvc/v1.0"
 	DefaultMTBase      = "https://teams.microsoft.com/api/mt/part/emea-03"
-	DefaultTrouterBase = "https://go.trouter.teams.microsoft.com/v4"
 	DefaultAMSBase     = "https://teams.microsoft.com/api/amsMTProd"
 
 	// AMS's platform-id regex accepts only SkypeOfficialClient/<build>/<ver>.
