@@ -1406,14 +1406,15 @@ func (c *Client) trouterRegisterTransports(ctx context.Context, surl, endpoint s
 // maxLoggedBodyBytes caps the part of an error answer's body a debug line shows.
 const maxLoggedBodyBytes = 512
 
-// loggableBody is an answer's body for a debug line: valid UTF-8, its control characters replaced.
+// loggableBody is an answer's body for a debug line, its control characters replaced (strings.Map also replaces
+// invalid UTF-8).
 func loggableBody(body []byte) string {
 	return strings.Map(func(r rune) rune {
 		if unicode.IsControl(r) {
 			return '?'
 		}
 		return r
-	}, strings.ToValidUTF8(string(body), "?"))
+	}, string(body))
 }
 
 // tokenErrorClass names a token failure for a log line that must hold no part of a token or of an answer.
