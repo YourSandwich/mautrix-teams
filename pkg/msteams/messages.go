@@ -45,6 +45,15 @@ type SendOptions struct {
 	FilesJSON string
 	// Importance is "high" or "urgent" for a message marked important.
 	Importance string
+	// Quote is the message a reply quotes, sent as properties.qtdMsgs.
+	Quote *QuotedMessage
+}
+
+// QuotedMessage is a properties.qtdMsgs entry: the quoted message's id, its sender and its time in milliseconds.
+type QuotedMessage struct {
+	MessageID string `json:"messageId"`
+	Sender    string `json:"sender,omitempty"`
+	Time      int64  `json:"time,omitempty"`
 }
 
 // sendMessageRequest mirrors the Teams web client's POST body: a field it leaves out
@@ -123,8 +132,8 @@ func (c *Client) sendMarked(ctx context.Context, method, endpoint string, body *
 	return err
 }
 
-// buildProperties emits mentions and files as JSON strings inside the outer
-// JSON, as the web client does. A mention's itemid indexes into the inline
+// buildProperties emits mentions, files and quotes as JSON strings inside the
+// outer JSON, as the web client does. A mention's itemid indexes into the inline
 // <span itemtype=".../Mention"> tags in the content body.
 func buildProperties(opts SendOptions) any {
 	props := map[string]any{}
@@ -139,6 +148,11 @@ func buildProperties(opts SendOptions) any {
 	}
 	if opts.Importance != "" {
 		props["importance"] = opts.Importance
+	}
+	if opts.Quote != nil {
+		if quoted, err := json.Marshal([]QuotedMessage{*opts.Quote}); err == nil {
+			props["qtdMsgs"] = string(quoted)
+		}
 	}
 	if len(props) == 0 {
 		return nil

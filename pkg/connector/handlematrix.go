@@ -26,6 +26,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/rs/zerolog"
 	"go.mau.fi/util/variationselector"
 	"maunium.net/go/mautrix/bridgev2"
 	"maunium.net/go/mautrix/bridgev2/database"
@@ -90,7 +91,7 @@ func (t *TeamsClient) sendToTeams(ctx context.Context, msg *bridgev2.MatrixMessa
 	}
 	replyPrefix := ""
 	if replyTo != "" {
-		replyPrefix = t.teamsReplyBlockquote(ctx, replyTo, replyFrom)
+		replyPrefix, opts.Quote = t.teamsReplyBlockquote(ctx, msg.Portal, replyTo, replyFrom)
 	}
 
 	content, media := "", ""
@@ -512,9 +513,9 @@ func isTeamsChannelThread(threadID string) bool {
 }
 
 // teamsReplyBlockquote builds the <blockquote itemtype=".../Reply"> preamble
-// that Teams clients recognise as an inline reply. Display name falls back
-// to the raw MRI when the ghost lookup misses.
-func (t *TeamsClient) teamsReplyBlockquote(ctx context.Context, parentTeamsID string, parentSender networkid.UserID) string {
+// that Teams clients recognise as an inline reply, and its properties.qtdMsgs
+// entry. Display name falls back to the raw MRI when the ghost lookup misses.
+func (t *TeamsClient) teamsReplyBlockquote(ctx context.Context, portal *bridgev2.Portal, parentTeamsID string, parentSender networkid.UserID) (string, *msteams.QuotedMessage) {
 	mri := teamsid.ParseUserID(parentSender)
 	name := mri
 	if ghost, err := t.Main.br.GetGhostByID(ctx, parentSender); err == nil && ghost != nil {
@@ -522,10 +523,55 @@ func (t *TeamsClient) teamsReplyBlockquote(ctx context.Context, parentTeamsID st
 			name = ghost.Name
 		}
 	}
+	quoted := &msteams.QuotedMessage{MessageID: parentTeamsID, Sender: mri}
+	if ms, err := strconv.ParseInt(parentTeamsID, 10, 64); err == nil {
+		quoted.Time = ms
+	}
 	return fmt.Sprintf(
-		`<blockquote itemscope="" itemtype="http://schema.skype.com/Reply" itemid=%q><strong itemprop="mri" itemid=%q>%s</strong><span itemprop="time" itemid=%q></span><p itemprop="preview">…</p></blockquote>`,
-		parentTeamsID, mri, html.EscapeString(name), parentTeamsID,
-	)
+		`<blockquote itemscope="" itemtype="http://schema.skype.com/Reply" itemid=%q><strong itemprop="mri" itemid=%q>%s</strong><span itemprop="time" itemid=%q></span><p itemprop="preview">%s</p></blockquote>`,
+		parentTeamsID, mri, html.EscapeString(name), parentTeamsID, html.EscapeString(t.quotePreview(ctx, portal, parentTeamsID)),
+	), quoted
+}
+
+// maxQuotePreview is how many characters of the quoted text Teams writes into a reply quote.
+const maxQuotePreview = 200
+
+// quotePreview is the quoted message's text as Teams previews it in a reply quote, read from its Matrix event:
+// whitespace collapsed and cut to maxQuotePreview, a camera or a page for a picture or file without text, else empty.
+func (t *TeamsClient) quotePreview(ctx context.Context, portal *bridgev2.Portal, teamsID string) string {
+	quoted, err := t.Main.br.DB.Message.GetFirstPartByID(ctx, portal.Receiver, teamsid.MakeMessageID(teamsid.ParsePortalID(portal.ID), teamsID))
+	if err != nil {
+		zerolog.Ctx(ctx).Warn().Err(err).Msg("Failed to look up the quoted message for its preview")
+		return ""
+	}
+	if quoted == nil || quoted.MXID == "" {
+		return ""
+	}
+	evt, err := t.Main.br.Bot.GetEvent(ctx, portal.MXID, quoted.MXID)
+	if err != nil {
+		zerolog.Ctx(ctx).Debug().Err(err).Msg("Couldn't read the quoted message for its preview")
+		return ""
+	}
+	content, ok := evt.Content.Parsed.(*event.MessageEventContent)
+	if !ok {
+		return ""
+	}
+	content.RemoveReplyFallback()
+	text := content.Body
+	switch content.MsgType {
+	case event.MsgImage, event.MsgFile, event.MsgVideo, event.MsgAudio:
+		text = content.GetCaption()
+	}
+	if runes := []rune(strings.Join(strings.Fields(text), " ")); len(runes) > 0 {
+		return string(runes[:min(len(runes), maxQuotePreview)])
+	}
+	switch content.MsgType {
+	case event.MsgImage:
+		return "📷"
+	case event.MsgFile:
+		return "📄"
+	}
+	return ""
 }
 
 func (t *TeamsClient) mxidToMRI(mxid id.UserID) (string, bool) {

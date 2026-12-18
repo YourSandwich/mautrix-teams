@@ -261,7 +261,7 @@ func (t *TeamsClient) editInTeams(ctx context.Context, msg *bridgev2.MatrixEdit)
 	}
 	quote := ""
 	if rec.ReplyTo != "" {
-		quote = t.teamsReplyBlockquote(ctx, rec.ReplyTo, rec.ReplyFrom)
+		quote, opts.Quote = t.teamsReplyBlockquote(ctx, msg.Portal, rec.ReplyTo, rec.ReplyFrom)
 	}
 	if (quote != "" || rec.Media != "") && opts.ContentType == "text" {
 		text, opts.ContentType = "<p>"+html.EscapeString(text)+"</p>", "html"
