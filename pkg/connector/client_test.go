@@ -657,15 +657,17 @@ func TestBrowserSignInRefusalsSayHowToStartOver(t *testing.T) {
 		if personal {
 			flow = "`login auth_code_personal`"
 		}
-		for _, tc := range []struct{ name, pasted, why string }{
-			{"an empty paste", " ", "empty or over"},
-			{"another page", "https://login.example.invalid/pasted-marker?code=pasted-marker", "not the address"},
-			{"a fragment", page + "#code=pasted-marker&state=state-of-the-attempt", "after # instead of ?"},
-			{"another attempt", page + "?code=pasted-marker&state=pasted-marker", "another sign-in attempt"},
-			{"no code", page + "?state=state-of-the-attempt", "holds no code"},
-			{"Microsoft's refusal", page + "?error=access_denied&state=state-of-the-attempt", "access_denied"},
+		for _, tc := range []struct{ name, pasted, why, logged string }{
+			{"an empty paste", " ", "empty or over", `"reason":"size"`},
+			{"another page", "https://login.example.invalid/pasted-marker?code=pasted-marker", "not the address", `"reason":"page"`},
+			{"another scheme", "http://login.microsoftonline.com/common/oauth2/nativeclient?code=pasted-marker", "does not start with https://", `"reason":"scheme"`},
+			{"a fragment", page + "#code=pasted-marker&state=state-of-the-attempt", "after # instead of ?", `"reason":"fragment"`},
+			{"another attempt", page + "?code=pasted-marker&state=pasted-marker", "another sign-in attempt", `"reason":"state"`},
+			{"no code", page + "?state=state-of-the-attempt", "holds no code", `"reason":"code"`},
+			{"Microsoft's refusal", page + "?error=access_denied&state=state-of-the-attempt", "access_denied", `"ms_error":"access_denied"`},
 		} {
-			l := &TeamsAuthCodeLogin{User: &bridgev2.User{Log: zerolog.Nop()}, personal: personal, state: "state-of-the-attempt", verifier: "v"}
+			var logged strings.Builder
+			l := &TeamsAuthCodeLogin{User: &bridgev2.User{Log: zerolog.New(&logged)}, personal: personal, state: "state-of-the-attempt", verifier: "v"}
 			_, err := l.SubmitUserInput(context.Background(), map[string]string{"redirect_url": tc.pasted})
 			if err == nil {
 				t.Fatalf("%s: accepted", tc.name)
@@ -676,8 +678,14 @@ func TestBrowserSignInRefusalsSayHowToStartOver(t *testing.T) {
 					t.Errorf("%s (personal %v): %q lacks %q", tc.name, personal, shown, want)
 				}
 			}
-			if strings.Contains(shown, "pasted-marker") || strings.Contains(shown, "state-of-the-attempt") {
-				t.Errorf("%s: %q repeats the paste", tc.name, shown)
+			line := logged.String()
+			if !strings.Contains(line, tc.logged) || strings.Contains(line, "reason") != strings.HasPrefix(tc.logged, `"reason"`) {
+				t.Errorf("%s: log %s, want %s and no other reason", tc.name, line, tc.logged)
+			}
+			for _, text := range []string{shown, line} {
+				if strings.Contains(text, "pasted-marker") || strings.Contains(text, "state-of-the-attempt") || strings.Contains(text, "example") {
+					t.Errorf("%s: %q repeats the paste", tc.name, text)
+				}
 			}
 		}
 	}

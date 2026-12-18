@@ -361,27 +361,37 @@ func TestCodeFromRedirectRefusesWhatIsNotItsPage(t *testing.T) {
 	if code, err := CodeFromRedirect(" "+page+"\n", state); err != nil || code != "the-code" {
 		t.Fatalf("its own page: code %q, %v", code, err)
 	}
-	for _, tc := range []struct{ name, pasted, state, want string }{
-		{"empty", " \n", state, "empty or over 8192 bytes"},
-		{"too long", page + "&pad=" + strings.Repeat("a", maxRedirectPaste), state, "empty or over 8192 bytes"},
-		{"plain http", "http://" + authCodeRedirectHost + authCodeRedirectPath + "?code=c&state=" + state, state, "not the address"},
-		{"another host", "https://login.example.invalid" + authCodeRedirectPath + "?code=c&state=" + state, state, "not the address"},
-		{"the host as a user part", "https://" + authCodeRedirectHost + "@login.example.invalid" + authCodeRedirectPath + "?code=c&state=" + state, state, "not the address"},
-		{"a user part on the host", "https://someone@" + authCodeRedirectHost + authCodeRedirectPath + "?code=c&state=" + state, state, "not the address"},
-		{"another path", "https://" + authCodeRedirectHost + "/common/oauth2/authorize?code=c&state=" + state, state, "not the address"},
-		{"cut", "https://" + authCodeRedirectHost + "/common/oau", state, "not the address"},
-		{"bytes url.Parse refuses", page + "\x7f", state, "not the address"},
-		{"no code", authCodeRedirectURI + "?state=" + state, state, "holds no code"},
-		{"another attempt's state", authCodeRedirectURI + "?code=c&state=state-2", state, "another sign-in attempt"},
-		{"no state", authCodeRedirectURI + "?code=c", state, "another sign-in attempt"},
-		{"a login never started", authCodeRedirectURI + "?code=c&state=", "", "another sign-in attempt"},
-		{"a fragment instead of a query", authCodeRedirectURI + "#code=c&state=" + state, state, "after # instead of ?"},
-		{"a query and a fragment", authCodeRedirectURI + "?x=1#code=c&state=" + state, state, "another sign-in attempt"},
+	texts := map[string]string{
+		"size": "empty or over 8192 bytes", "page": "not the address", "scheme": "does not start with https://",
+		"fragment": "after # instead of ?", "state": "another sign-in attempt", "code": "holds no code",
+	}
+	for _, tc := range []struct{ name, pasted, state, reason string }{
+		{"empty", " \n", state, "size"},
+		{"too long", page + "&pad=" + strings.Repeat("a", maxRedirectPaste), state, "size"},
+		{"plain http", "http://" + authCodeRedirectHost + authCodeRedirectPath + "?code=c&state=" + state, state, "scheme"},
+		{"another host", "https://login.example.invalid" + authCodeRedirectPath + "?code=c&state=" + state, state, "page"},
+		{"the host as a user part", "https://" + authCodeRedirectHost + "@login.example.invalid" + authCodeRedirectPath + "?code=c&state=" + state, state, "page"},
+		{"a user part on the host", "https://someone@" + authCodeRedirectHost + authCodeRedirectPath + "?code=c&state=" + state, state, "page"},
+		{"another path", "https://" + authCodeRedirectHost + "/common/oauth2/authorize?code=c&state=" + state, state, "page"},
+		{"cut", "https://" + authCodeRedirectHost + "/common/oau", state, "page"},
+		{"bytes url.Parse refuses", page + "\x7f", state, "page"},
+		{"the address in another host's query", "https://login.example.invalid/?next=" + page, state, "page"},
+		{"the address after a letter", "x" + page, state, "page"},
+		{"the address escaped inside another", "https://login.example.invalid/?next=" + url.QueryEscape(page), state, "page"},
+		{"no code", authCodeRedirectURI + "?state=" + state, state, "code"},
+		{"another attempt's state", authCodeRedirectURI + "?code=c&state=state-2", state, "state"},
+		{"a stale address before this attempt's", authCodeRedirectURI + "?code=old&state=state-0 " + page, state, "state"},
+		{"no state", authCodeRedirectURI + "?code=c", state, "state"},
+		{"a login never started", authCodeRedirectURI + "?code=c&state=", "", "state"},
+		{"a fragment instead of a query", authCodeRedirectURI + "#code=c&state=" + state, state, "fragment"},
+		{"a fragment in a sentence", "it says " + authCodeRedirectURI + "#code=c&state=" + state + " here", state, "fragment"},
+		{"a query and a fragment", authCodeRedirectURI + "?x=1#code=c&state=" + state, state, "state"},
 	} {
 		code, err := CodeFromRedirect(tc.pasted, tc.state)
-		if err == nil || code != "" || !strings.Contains(err.Error(), tc.want) {
-			t.Errorf("%s: code %q, error %v, want %q", tc.name, code, err, tc.want)
-		} else if strings.Contains(err.Error(), "code=") || strings.Contains(err.Error(), "state=") {
+		var refused *PasteRefusedError
+		if !errors.As(err, &refused) || code != "" || refused.Reason != tc.reason || !strings.Contains(err.Error(), texts[tc.reason]) {
+			t.Errorf("%s: code %q, error %v, want reason %s", tc.name, code, err, tc.reason)
+		} else if strings.Contains(err.Error(), "code=") || strings.Contains(err.Error(), "state=") || strings.Contains(err.Error(), "example") {
 			t.Errorf("%s: the error repeats the paste: %v", tc.name, err)
 		}
 	}
@@ -390,6 +400,30 @@ func TestCodeFromRedirectRefusesWhatIsNotItsPage(t *testing.T) {
 	if !errors.As(err, &refused) || refused.Name != "access_denied" || refused.Code != "AADSTS50020" ||
 		err.Error() != "sign-in refused by Microsoft: access_denied (AADSTS50020)" {
 		t.Errorf("Microsoft's refusal: %v", err)
+	}
+}
+
+func TestCodeFromRedirectFindsTheAddressInAPaste(t *testing.T) {
+	const state = "state-1"
+	page := authCodeRedirectURI + "?code=the-code&state=" + state
+	for _, tc := range []struct{ name, pasted string }{
+		{"bare", page},
+		{"surrounding whitespace", " \n\t" + page + "\n "},
+		{"a reply's quote above it", "> <@bot:example.org> Open the link and paste the address here\n\n" + page},
+		{"in a sentence", "here it is: " + page + " thanks"},
+		{"in angle brackets", "<" + page + ">"},
+		{"a Markdown link's target", "[the address](" + page + ")"},
+		{"a Markdown link's text and target", "[" + page + "](" + page + ")"},
+		{"in parentheses", "(" + page + ")"},
+		{"in double quotes", `"` + page + `"`},
+		{"in single quotes", "'" + page + "'"},
+		{"no scheme", authCodeRedirectHost + authCodeRedirectPath + "?code=the-code&state=" + state},
+		{"another host's address before it", "https://login.example.invalid/x " + page},
+		{"two of them, this attempt's first", page + " " + authCodeRedirectURI + "?code=old&state=state-0"},
+	} {
+		if code, err := CodeFromRedirect(tc.pasted, state); err != nil || code != "the-code" {
+			t.Errorf("%s: code %q, %v", tc.name, code, err)
+		}
 	}
 }
 

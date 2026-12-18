@@ -29,6 +29,8 @@ import (
 	"regexp"
 	"strings"
 	"time"
+	"unicode"
+	"unicode/utf8"
 )
 
 // OAuth client IDs owned by Microsoft for the Teams web client. These are the
@@ -867,15 +869,33 @@ func (e *SignInRefusedError) Error() string {
 	return "sign-in refused by Microsoft: " + e.Name + " (" + e.Code + ")"
 }
 
-// CodeFromRedirect returns the code of a pasted native-client redirect made for state, refusing any other page.
+// PasteRefusedError is a refused redirect paste by its fixed reason; it never holds any of the paste.
+type PasteRefusedError struct{ Reason, text string }
+
+func (e *PasteRefusedError) Error() string { return e.text }
+
+var (
+	errPasteSize     = &PasteRefusedError{Reason: "size", text: fmt.Sprintf("the paste is empty or over %d bytes", maxRedirectPaste)}
+	errPastePage     = &PasteRefusedError{Reason: "page", text: "the pasted text is not the address of Microsoft's sign-in redirect page"}
+	errPasteScheme   = &PasteRefusedError{Reason: "scheme", text: "the pasted address does not start with https://"}
+	errPasteFragment = &PasteRefusedError{Reason: "fragment", text: "the pasted URL holds its values after # instead of ?"}
+	errPasteState    = &PasteRefusedError{Reason: "state", text: "the pasted URL belongs to another sign-in attempt"}
+	errPasteCode     = &PasteRefusedError{Reason: "code", text: "the pasted URL holds no code"}
+)
+
+// CodeFromRedirect returns the code of the native-client redirect in a paste, made for state, refusing any other page.
 func CodeFromRedirect(pasted, state string) (string, error) {
 	pasted = strings.TrimSpace(pasted)
 	if pasted == "" || len(pasted) > maxRedirectPaste {
-		return "", fmt.Errorf("the paste is empty or over %d bytes", maxRedirectPaste)
+		return "", errPasteSize
 	}
-	u, err := url.Parse(pasted)
+	found, err := redirectInPaste(pasted)
+	if err != nil {
+		return "", err
+	}
+	u, err := url.Parse(found)
 	if err != nil || u.Scheme != "https" || u.User != nil || u.Host != authCodeRedirectHost || u.Path != authCodeRedirectPath {
-		return "", errors.New("the pasted text is not the address of Microsoft's sign-in redirect page")
+		return "", errPastePage
 	}
 	q := u.Query()
 	if name := q.Get("error"); name != "" {
@@ -883,15 +903,41 @@ func CodeFromRedirect(pasted, state string) (string, error) {
 	}
 	if state == "" || q.Get("state") != state {
 		if u.RawQuery == "" && u.Fragment != "" {
-			return "", errors.New("the pasted URL holds its values after # instead of ?")
+			return "", errPasteFragment
 		}
-		return "", errors.New("the pasted URL belongs to another sign-in attempt")
+		return "", errPasteState
 	}
 	code := q.Get("code")
 	if code == "" {
-		return "", errors.New("the pasted URL holds no code")
+		return "", errPasteCode
 	}
 	return code, nil
+}
+
+// redirectInPaste takes the first redirect address of a paste where an address may start (the paste's start, after
+// a space or an opening <, (, [ or quote), up to its end; one inside another address, as after "=", is refused.
+func redirectInPaste(pasted string) (string, error) {
+	page := authCodeRedirectHost + authCodeRedirectPath
+	if strings.HasPrefix(pasted, authCodeRedirectHost+"/") {
+		pasted = "https://" + pasted
+	}
+	i := strings.Index(pasted, AuthCodeRedirectStart)
+	switch {
+	case i < 0 && strings.Contains(pasted, page+"#"):
+		return "", errPasteFragment
+	case i < 0 && strings.Contains(pasted, "http://"+page+"?"):
+		return "", errPasteScheme
+	case i < 0:
+		return "", errPastePage
+	}
+	if before, _ := utf8.DecodeLastRuneInString(pasted[:i]); i > 0 && !unicode.IsSpace(before) && !strings.ContainsRune(`<(["'`, before) {
+		return "", errPastePage
+	}
+	found := pasted[i:]
+	if end := strings.IndexFunc(found, func(r rune) bool { return unicode.IsSpace(r) || strings.ContainsRune(`>)]"'`, r) }); end >= 0 {
+		found = found[:end]
+	}
+	return found, nil
 }
 
 // AuthCodeURL builds the browser sign-in URL of the authorization-code flow with an S256 PKCE challenge.

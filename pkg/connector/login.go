@@ -356,9 +356,14 @@ func (l *TeamsAuthCodeLogin) SubmitUserInput(ctx context.Context, input map[stri
 	return step, nil
 }
 
-// logFailure names a failed browser sign-in by its step and Microsoft's error; the paste and its text stay out.
+// logFailure names a failed browser sign-in by its step, the paste's refusal reason and Microsoft's error; the paste and
+// its text stay out.
 func (l *TeamsAuthCodeLogin) logFailure(step string, err error) {
 	ev := l.User.Log.Warn().Str("step", step)
+	var pasted *msteams.PasteRefusedError
+	if errors.As(err, &pasted) {
+		ev = ev.Str("reason", pasted.Reason)
+	}
 	var refused *msteams.SignInRefusedError
 	if errors.As(err, &refused) {
 		ev = ev.Str("ms_error", refused.Name).Str("aadsts", refused.Code)
