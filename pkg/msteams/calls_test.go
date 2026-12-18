@@ -504,7 +504,8 @@ func TestTrouterReplyAcknowledgesAcceptance(t *testing.T) {
 		body.Ack.Links["mediaRenegotiation"] != call.callback("call/mediaRenegotiation/") {
 		t.Errorf("links = %v", body.Ack.Links)
 	}
-	if other := c.trouterReply(&trouterRequest{ID: "8", URL: call.callback("call/progress/"), Headers: headers}); other["body"] != "" || other["headers"] != nil {
+	other := c.trouterReply(&trouterRequest{ID: "8", URL: call.callback("call/progress/"), Headers: headers})
+	if got, _ := other["headers"].(map[string]string); other["body"] != "" || !maps.Equal(got, wantHeaders) {
 		t.Errorf("non-acceptance reply = %v", other)
 	}
 }

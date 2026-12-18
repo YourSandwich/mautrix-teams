@@ -545,10 +545,30 @@ func (c *Client) handleTrouterRequest(ctx context.Context, conn *websocket.Conn,
 
 func (c *Client) trouterReply(req *trouterRequest) map[string]any {
 	reply := map[string]any{"id": req.ID, "status": 200, "body": ""}
+	if !strings.Contains(req.URL, "/callAgent") {
+		return reply
+	}
 	if call := c.callForCallback(req.URL); call != nil && strings.HasSuffix(req.URL, "/call/acceptance/") {
 		reply["headers"], reply["body"] = call.acceptanceReply(req.Headers)
+	} else if headers := callAgentEcho(req.Headers); len(headers) > 0 {
+		reply["headers"] = headers
 	}
 	return reply
+}
+
+// callAgentEcho is the acceptance reply's header echo for every other callAgent
+// callback: the ids the request carried, and its MS-CV one level deeper.
+func callAgentEcho(requestHeaders map[string]string) map[string]string {
+	headers := map[string]string{}
+	for _, name := range []string{"X-Microsoft-Skype-Chain-ID", "X-Microsoft-Skype-Message-ID", "trouter-request"} {
+		if v := requestHeaders[name]; v != "" {
+			headers[name] = v
+		}
+	}
+	if cv := requestHeaders["MS-CV"]; cv != "" {
+		headers["MS-CV"] = cv + ".0"
+	}
+	return headers
 }
 
 func gunzipBase64(s string) ([]byte, error) {
