@@ -76,6 +76,7 @@ func (tc *TeamsConnector) Init(bridge *bridgev2.Bridge) {
 	proc.AddHandler(CommandStatus)
 	proc.AddHandler(CommandStatusMessage)
 	proc.AddHandler(CommandOutOfOffice)
+	proc.AddHandler(CommandMeetingNotices)
 	// Hide commands that don't apply to a personal puppeting bridge: relay
 	// mode, raw appservice debug pokes, and reset-network (Disconnect/Connect
 	// is automatic on token refresh anyway).

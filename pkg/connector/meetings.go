@@ -23,6 +23,7 @@ import (
 	"github.com/rs/zerolog"
 	"maunium.net/go/mautrix/bridgev2"
 	"maunium.net/go/mautrix/event"
+	"maunium.net/go/mautrix/id"
 
 	"go.mau.fi/mautrix-teams/pkg/msteams"
 	"go.mau.fi/mautrix-teams/pkg/teamsid"
@@ -39,11 +40,11 @@ const (
 var upcomingRetries = []time.Duration{2 * time.Minute, 10 * time.Minute}
 
 func (t *TeamsClient) upcomingMeetingsLoop(ctx context.Context) {
-	upcomingLoop(ctx, t.Client.CalendarChanged(), time.After, t.syncUpcomingMeetings)
+	upcomingLoop(ctx, t.Client.CalendarChanged(), t.noticesSet, time.After, t.calendarPass)
 }
 
 // The first pass waits for the startup sync to create new meeting rooms.
-func upcomingLoop(ctx context.Context, changed <-chan struct{}, after func(time.Duration) <-chan time.Time, sync func(context.Context) bool) {
+func upcomingLoop(ctx context.Context, changed, set <-chan struct{}, after func(time.Duration) <-chan time.Time, sync func(context.Context) bool) {
 	wait, failed := time.Minute, 0
 	for {
 		select {
@@ -51,6 +52,7 @@ func upcomingLoop(ctx context.Context, changed <-chan struct{}, after func(time.
 			return
 		case <-after(wait):
 		case <-changed:
+		case <-set:
 		}
 		wait = time.Hour
 		if sync(ctx) {
@@ -62,18 +64,34 @@ func upcomingLoop(ctx context.Context, changed <-chan struct{}, after func(time.
 	}
 }
 
-func (t *TeamsClient) syncUpcomingMeetings(ctx context.Context) bool {
-	log := zerolog.Ctx(ctx)
+// calendarPass reads the calendar once for every calendar notice that is on for
+// this login, and reads nothing while none is.
+func (t *TeamsClient) calendarPass(ctx context.Context) bool {
+	upcoming, agenda := t.Main.Config.Calls.UpcomingMeetings, t.agendaWanted(ctx)
+	if !upcoming && !agenda {
+		return true
+	}
 	now := time.Now()
 	events, gap, ok := fetchUpcoming(ctx, t.Client.ListCalendar, now, dayByDayBound)
 	if !ok {
 		return false
 	}
+	if upcoming {
+		t.updateUpcomingNotices(ctx, events, gap, now)
+	}
+	if agenda {
+		t.syncAgenda(ctx, events, gap, now)
+	}
+	return true
+}
+
+func (t *TeamsClient) updateUpcomingNotices(ctx context.Context, events []msteams.CalendarEvent, gap, now time.Time) {
+	log := zerolog.Ctx(ctx)
 	next := nextOccurrences(events, now)
 	portals, err := t.Main.br.GetChildPortals(ctx, teamsid.MakeMeetingsPortalKey(t.UserLogin.ID, t.splitPortals()))
 	if err != nil {
 		log.Err(err).Msg("Failed to list meeting rooms")
-		return true
+		return
 	}
 	log.Debug().Int("events", len(events)).Int("upcoming", len(next)).Int("rooms", len(portals)).
 		Bool("partial", !gap.IsZero()).Msg("Synced upcoming meetings")
@@ -86,7 +104,6 @@ func (t *TeamsClient) syncUpcomingMeetings(ctx context.Context) bool {
 			log.Err(err).Str("portal_id", string(portal.ID)).Msg("Failed to update the upcoming meeting notice")
 		}
 	}
-	return true
 }
 
 type calendarLister func(ctx context.Context, from, to time.Time) ([]msteams.CalendarEvent, error)
@@ -178,29 +195,34 @@ func (t *TeamsClient) setUpcomingNotice(ctx context.Context, portal *bridgev2.Po
 	if portal.MXID == "" || text == meta.UpcomingText {
 		return nil
 	}
-	bot := t.Main.br.Bot
-	content := &event.MessageEventContent{MsgType: event.MsgNotice, Body: text}
-	switch {
-	case text == "":
+	if text == "" {
 		if err := t.setPinned(ctx, portal.MXID, meta.UpcomingNotice, false); err != nil {
 			return err
 		}
 		meta.UpcomingNotice = ""
-	case meta.UpcomingNotice == "":
-		resp, err := bot.SendMessage(ctx, portal.MXID, event.EventMessage, &event.Content{Parsed: content}, nil)
+	} else {
+		notice, err := t.sendPinnedNotice(ctx, portal.MXID, meta.UpcomingNotice, &event.MessageEventContent{MsgType: event.MsgNotice, Body: text})
 		if err != nil {
 			return err
 		}
-		if err := t.setPinned(ctx, portal.MXID, resp.EventID, true); err != nil {
-			return err
-		}
-		meta.UpcomingNotice = resp.EventID
-	default:
-		content.SetEdit(meta.UpcomingNotice)
-		if _, err := bot.SendMessage(ctx, portal.MXID, event.EventMessage, &event.Content{Parsed: content}, nil); err != nil {
-			return err
-		}
+		meta.UpcomingNotice = notice
 	}
 	meta.UpcomingText = text
 	return portal.Save(ctx)
+}
+
+// sendPinnedNotice sends content as a bot notice and pins it, or edits the notice
+// sent before when there is one.
+func (t *TeamsClient) sendPinnedNotice(ctx context.Context, roomID id.RoomID, previous id.EventID, content *event.MessageEventContent) (id.EventID, error) {
+	bot := t.Main.br.Bot
+	if previous != "" {
+		content.SetEdit(previous)
+		_, err := bot.SendMessage(ctx, roomID, event.EventMessage, &event.Content{Parsed: content}, nil)
+		return previous, err
+	}
+	resp, err := bot.SendMessage(ctx, roomID, event.EventMessage, &event.Content{Parsed: content}, nil)
+	if err != nil {
+		return "", err
+	}
+	return resp.EventID, t.setPinned(ctx, roomID, resp.EventID, true)
 }

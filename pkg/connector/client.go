@@ -66,6 +66,11 @@ type TeamsClient struct {
 	// The IDs of calls Teams is transcribing, whose transcripts go to their
 	// rooms once they end.
 	transcribed sync.Map
+
+	// Guards this login's meeting notices record; noticesSet wakes the calendar
+	// loop when the meeting-notices command changes it.
+	noticesLock sync.Mutex
+	noticesSet  chan struct{}
 }
 
 var (
@@ -81,11 +86,12 @@ func (tc *TeamsConnector) LoadUserLogin(ctx context.Context, login *bridgev2.Use
 		return fmt.Errorf("new teams client: %w", err)
 	}
 	login.Client = &TeamsClient{
-		Main:      tc,
-		UserLogin: login,
-		Client:    client,
-		UserMRI:   cfg.UserMRI,
-		reactions: make(chan msteams.Event, reactionQueueSize),
+		Main:       tc,
+		UserLogin:  login,
+		Client:     client,
+		UserMRI:    cfg.UserMRI,
+		reactions:  make(chan msteams.Event, reactionQueueSize),
+		noticesSet: make(chan struct{}, 1),
 	}
 	return nil
 }
@@ -180,9 +186,7 @@ func (t *TeamsClient) start(ctx context.Context) {
 	// Watched only once connected, so no connected state follows a refusal.
 	go t.reportRefusal(ctx, t.Client.CredentialsRefused(), t.UserLogin.BridgeState.Send)
 	go t.syncChats(ctx)
-	if t.Main.Config.Calls.UpcomingMeetings {
-		go t.upcomingMeetingsLoop(ctx)
-	}
+	go t.upcomingMeetingsLoop(ctx)
 }
 
 func (t *TeamsClient) reportRefusal(ctx context.Context, refused <-chan error, report func(status.BridgeState)) {

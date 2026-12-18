@@ -73,6 +73,7 @@ participant's camera shows in Element Call.
 | Raised hands and mute in meetings             | yes             | yes             |
 | Each Teams voice on its own tile (meetings)   | -               | experimental    |
 | Upcoming meeting notice (opt-in)              | -               | yes             |
+| Today's and tomorrow's agenda (opt-in)        | -               | yes             |
 | Meeting transcripts (after the meeting)       | -               | yes             |
 | Join any meeting by link or code              | yes             | -               |
 | Create a meeting to invite people to          | yes             | -               |
@@ -205,6 +206,11 @@ knobs:
 - `calls.meeting_transcripts` - post the transcript of a meeting Teams
   transcribed to its room once the meeting ends, quoted and as a WebVTT
   file, in a thread under the notice of the call's end (on by default)
+- `calls.meeting_agenda` - keep a pinned agenda of what is still ahead today
+  and tomorrow in your room with the bridge bot (off by default). Each login
+  changes its own with `meeting-notices agenda on` or `off`. A Teams meeting
+  shows its title and organiser, any other event its time and "Busy"; a
+  meeting moved without a Teams push shows at the next hourly calendar read
 
 ## Calls with Element Call
 

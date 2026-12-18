@@ -35,10 +35,13 @@ type CalendarEvent struct {
 	ThreadID     string
 	JoinURL      string
 	ShortJoinURL string
+	// The organiser's display name as the calendar gives it.
+	Organizer string
 }
 
 type rawCalendarEvent struct {
 	Subject              string  `json:"subject"`
+	OrganizerName        string  `json:"organizerName"`
 	StartTime            string  `json:"startTime"`
 	EndTime              string  `json:"endTime"`
 	IsCancelled          bool    `json:"isCancelled"`
@@ -83,6 +86,7 @@ func (c *Client) ListCalendar(ctx context.Context, from, to time.Time) ([]Calend
 			ThreadID:     r.SkypeTeamsDataObject.CID,
 			JoinURL:      r.SkypeTeamsMeetingURL,
 			ShortJoinURL: r.ShortJoinURL,
+			Organizer:    r.OrganizerName,
 		})
 	}
 	return events, nil

@@ -265,6 +265,7 @@ func newMeetingsTestClient(t *testing.T, whole int, failing ...int) (*TeamsClien
 		}
 	}
 	c, _ := calendarServer(t, whole, failing...)
+	tc.Config.Calls.UpcomingMeetings = true
 	return &TeamsClient{Main: tc, Client: c, UserLogin: &bridgev2.UserLogin{UserLogin: &database.UserLogin{ID: "login"}}}, bot, br
 }
 
@@ -280,7 +281,7 @@ func noticeChanged(t *testing.T, br *bridgev2.Bridge, day string) bool {
 
 func TestSyncUpcomingMeetingsKeepsNoticesBehindAGap(t *testing.T) {
 	client, bot, br := newMeetingsTestClient(t, http.StatusInternalServerError, 2)
-	if !client.syncUpcomingMeetings(context.Background()) {
+	if !client.calendarPass(context.Background()) {
 		t.Error("a pass with 13 days answered reports nothing fetched")
 	}
 	if len(bot.sent) != 1 || bot.sent[0] != meetingRooms["d1"] {
@@ -295,7 +296,7 @@ func TestSyncUpcomingMeetingsKeepsNoticesBehindAGap(t *testing.T) {
 
 func TestSyncUpcomingMeetingsChangesNothingWhenNoDayAnswers(t *testing.T) {
 	client, bot, br := newMeetingsTestClient(t, http.StatusInternalServerError, 0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13)
-	if client.syncUpcomingMeetings(context.Background()) {
+	if client.calendarPass(context.Background()) {
 		t.Error("a pass with no day answered reports the calendar fetched")
 	}
 	if len(bot.sent) != 0 {
@@ -324,7 +325,7 @@ func TestUpcomingLoopRetriesSoonerAfterFailedPasses(t *testing.T) {
 	done := make(chan struct{})
 	go func() {
 		defer close(done)
-		upcomingLoop(ctx, changed, after, sync)
+		upcomingLoop(ctx, changed, nil, after, sync)
 	}()
 	want := []time.Duration{time.Minute, 2 * time.Minute, 10 * time.Minute, time.Hour, time.Hour, 2 * time.Minute}
 	for i, w := range want {

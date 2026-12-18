@@ -30,6 +30,7 @@ import (
 const calendarFixture = `{"type":"Microsoft.SkypeSpaces.MiddleTier.Models.CalendarEvent","value":[
 {"objectId":"AAMk1","subject":"Weekly sync","startTime":"2026-09-28T08:00:00+00:00","endTime":"2026-09-28T09:00:00+00:00",
  "eventType":"Occurrence","isCancelled":null,"isOnlineMeeting":true,"eventTimeZone":"WEuropeSt","utcOffset":120.0,
+ "organizerName":"Sam Sample",
  "skypeTeamsMeetingUrl":"https://teams.microsoft.com/l/meetup-join/19%3ameeting_abc%40thread.v2/0?context=%7b%7d",
  "skypeTeamsDataObject":{"cid":"19:meeting_abc@thread.v2","private":true,"type":"Scheduled"}},
 {"objectId":"AAMk2","subject":"Dentist","startTime":"2026-09-29T14:00:00+00:00","endTime":"2026-09-29T15:00:00+00:00",
@@ -65,10 +66,10 @@ func TestListCalendar(t *testing.T) {
 	meeting := events[0]
 	if meeting.Subject != "Weekly sync" || meeting.ThreadID != "19:meeting_abc@thread.v2" || meeting.Cancelled ||
 		!meeting.Start.Equal(time.Date(2026, 9, 28, 8, 0, 0, 0, time.UTC)) || meeting.UTCOffset != 2*time.Hour ||
-		meeting.JoinURL == "" {
+		meeting.JoinURL == "" || meeting.Organizer != "Sam Sample" {
 		t.Errorf("meeting = %+v", meeting)
 	}
-	if !events[1].Cancelled || events[1].ThreadID != "" {
+	if !events[1].Cancelled || events[1].ThreadID != "" || events[1].Organizer != "" {
 		t.Errorf("cancelled event = %+v", events[1])
 	}
 }

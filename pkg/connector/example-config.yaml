@@ -86,6 +86,10 @@ calls:
     # Pin the next occurrence of each meeting from your Teams calendar in its
     # meeting chat's room, and keep it current.
     upcoming_meetings: false
+    # Keep a pinned agenda of today's and tomorrow's calendar in your room with
+    # the bridge bot. Each login can change this for itself with the
+    # meeting-notices command.
+    meeting_agenda: false
     # Post the transcript of a meeting Teams transcribed to its room once the
     # meeting ends, in a thread under the notice that the call ended.
     meeting_transcripts: true
