@@ -353,20 +353,20 @@ type historyResponse struct {
 	Messages []rawMessage `json:"messages"`
 	Metadata struct {
 		BackwardLink string `json:"backwardLink"`
-		SyncState    string `json:"syncState"`
 	} `json:"_metadata"`
 }
 
 type rawMessage struct {
-	ID              string         `json:"id"`
-	From            string         `json:"from"`
-	Content         string         `json:"content"`
-	ContentType     string         `json:"contenttype"`
-	MessageType     string         `json:"messagetype"`
-	ComposeTime     string         `json:"composetime"`
-	ClientMessageID string         `json:"clientmessageid"`
-	ConversationID  string         `json:"conversationLink"`
-	Properties      map[string]any `json:"properties"`
+	ID              string          `json:"id"`
+	Version         json.RawMessage `json:"version"`
+	From            string          `json:"from"`
+	Content         string          `json:"content"`
+	ContentType     string          `json:"contenttype"`
+	MessageType     string          `json:"messagetype"`
+	ComposeTime     string          `json:"composetime"`
+	ClientMessageID string          `json:"clientmessageid"`
+	ConversationID  string          `json:"conversationLink"`
+	Properties      map[string]any  `json:"properties"`
 }
 
 func (c *Client) FetchHistory(ctx context.Context, threadID string, opts HistoryOptions) (*HistoryResult, error) {
@@ -395,21 +395,53 @@ func (c *Client) FetchHistory(ctx context.Context, threadID string, opts History
 	if err := c.doJSON(ctx, "GET", endpoint, AuthSkype, nil, &raw); err != nil {
 		return nil, err
 	}
+	// An empty page with a backward link is not the end: the service can page
+	// through a stretch that holds nothing. No backward link is the end.
 	next := extractSyncStateCursor(raw.Metadata.BackwardLink)
-	if next == "" {
-		next = extractSyncStateCursor(raw.Metadata.SyncState)
-	}
 	out := &HistoryResult{
 		Next:    next,
-		HasMore: next != "" && len(raw.Messages) > 0,
+		HasMore: next != "",
 	}
-	for _, m := range raw.Messages {
+	for _, m := range newestVersions(raw.Messages) {
 		if !isChatMessage(m.MessageType) {
 			continue
 		}
 		out.Messages = append(out.Messages, convertRawMessage(&m, threadID))
 	}
 	return out, nil
+}
+
+// newestVersions keeps one entry per message id, its newest version, where the
+// id first appears; the history lists by last change and can list a message
+// once per version.
+func newestVersions(listed []rawMessage) []rawMessage {
+	kept := make([]rawMessage, 0, len(listed))
+	at := make(map[string]int, len(listed))
+	for _, m := range listed {
+		i, seen := at[m.ID]
+		switch {
+		case m.ID == "":
+			kept = append(kept, m)
+		case !seen:
+			at[m.ID] = len(kept)
+			kept = append(kept, m)
+		case changedAt(&m) > changedAt(&kept[i]):
+			kept[i] = m
+		}
+	}
+	return kept
+}
+
+// changedAt is when a message last changed, in milliseconds: its version, else
+// its arrival (the id), else 0.
+func changedAt(m *rawMessage) int64 {
+	if v, err := strconv.ParseInt(normaliseID(m.Version), 10, 64); err == nil {
+		return v
+	}
+	if v, err := strconv.ParseInt(m.ID, 10, 64); err == nil {
+		return v
+	}
+	return 0
 }
 
 func extractSyncStateCursor(link string) string {
