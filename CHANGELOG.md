@@ -6,6 +6,36 @@ Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+Tracks mautrix-go `v0.34.0`.
+
+### Added
+
+- Files sent from Matrix to a Teams channel go to the channel's files folder
+  and show there as file cards, as Teams posts them; before, the bridge
+  refused them (#8, thanks to @BierDav).
+
+### Changed
+
+- Building the bridge needs Go 1.27 and no longer needs libolm: encryption
+  now runs on mautrix-go's own Go implementation of olm.
+- On its first start the bridge upgrades its database for mautrix-go
+  `v0.34.0`. 33.0 still starts on the upgraded database.
+- With `backfill.queue.enabled` or `backfill.queue.manual` on, the bridge no
+  longer starts on a standard Matrix homeserver such as Synapse, which can't
+  insert messages into history; 33.0 only warned. Turn both off there.
+
+### Fixed
+
+- Personal Microsoft accounts whose Teams ID doesn't start with `8:live:` no
+  longer fail to refresh their login with `AADSTS70002`, and commands that
+  take `work` or `personal` pick them as personal (#6, thanks to @jostreff).
+- Images pasted into a Teams message reach Matrix at their full size and in
+  their original format instead of as a smaller JPEG (#7, thanks to
+  @aincube).
+- Files sent from Matrix to a Teams chat are shared with its members again;
+  SharePoint had started refusing the share, so the message failed (#8,
+  thanks to @BierDav).
+
 ## [33.0] - 2026-11-17
 
 Tracks mautrix-go `v0.33.0` (#4, thanks to @davidj4tech).
