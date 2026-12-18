@@ -711,9 +711,7 @@ func (t *TeamsClient) convertIncomingMessage(
 		}}}, nil
 	}
 	content := msteams.ReplaceInlineEmojis(data.Content)
-	// Element can't render Adaptive Cards; convert the URIObject-wrapped card
-	// payload to readable text instead of Teams' fallback line. Not gated on
-	// RichText/Media_Card: cards also arrive under other message types.
+	// Cards arrive under several message types, so the content decides, not data.MessageType.
 	if plain, cardHTML, ok := msteams.RenderSwiftCards(content); ok {
 		cardContent := &event.MessageEventContent{MsgType: event.MsgText, Body: plain}
 		if cardHTML != "" && cardHTML != plain {

@@ -28,12 +28,7 @@ var mentionSpanRe = regexp.MustCompile(`(?s)<span[^>]*>(.*?)</span>`)
 var boldRe = regexp.MustCompile(`\*\*([^*]+)\*\*`)
 var mdLinkRe = regexp.MustCompile(`\[([^\]]+)\]\(([^)]+)\)`)
 
-// RenderSwiftCards converts the URIObject-wrapped Adaptive Card payloads Teams
-// sends in RichText/Media_Card messages into a readable plain-text and HTML
-// rendering (text blocks, fact sets, containers and open-URL actions; buttons
-// become links and Microsoft Teams inputs are dropped). ok is false when the
-// content holds no decodable card, so callers can fall back to the raw
-// fallback text Teams embedded.
+// RenderSwiftCards renders a message's SWIFT.1 Adaptive Cards as plain text and HTML; ok is false without one.
 func RenderSwiftCards(content string) (plain, htmlOut string, ok bool) {
 	matches := swiftCardRe.FindAllStringSubmatch(content, -1)
 	if len(matches) == 0 {
