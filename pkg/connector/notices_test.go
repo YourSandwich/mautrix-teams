@@ -17,6 +17,7 @@ package connector
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"net/http"
 	"path/filepath"
@@ -44,9 +45,15 @@ type agendaBot struct {
 	sent  []*event.MessageEventContent
 	txns  []string
 	pins  [][]id.EventID
+	// failSends makes that many next sends fail.
+	failSends int
 }
 
 func (b *agendaBot) SendMessage(_ context.Context, roomID id.RoomID, _ event.Type, content *event.Content, extra *bridgev2.MatrixSendExtra) (*mautrix.RespSendEvent, error) {
+	if b.failSends > 0 {
+		b.failSends--
+		return nil, errors.New("send refused")
+	}
 	b.rooms = append(b.rooms, roomID)
 	b.sent = append(b.sent, content.Parsed.(*event.MessageEventContent))
 	txn := ""

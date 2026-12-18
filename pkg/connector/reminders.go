@@ -77,21 +77,27 @@ func (t *TeamsClient) sendReminders(ctx context.Context, events []msteams.Calend
 		}
 		dueAt, key := ev.Start.Add(-lead), reminderKey(ev)
 		if now.Before(dueAt) {
-			if next.IsZero() || dueAt.Before(next) {
-				next = dueAt
-			}
+			next = sooner(next, dueAt)
 			continue
 		}
 		if _, sent := n.Sent[key]; sent || !now.Before(ev.Start) {
 			continue
 		}
+		// A reminder not posted now is tried again a minute later while its meeting has not started.
+		retry := now.Add(reminderRetry)
 		room := t.reminderRoom(ctx, ev)
 		if room == "" {
 			log.Debug().Msg("No room for a meeting reminder")
+			if retry.Before(ev.Start) {
+				next = sooner(next, retry)
+			}
 			continue
 		}
 		if err := t.sendReminder(ctx, room, ev, key); err != nil {
 			log.Err(err).Msg("Failed to send a meeting reminder")
+			if retry.Before(ev.Start) {
+				next = sooner(next, retry)
+			}
 			continue
 		}
 		if n.Sent == nil {
@@ -107,6 +113,17 @@ func (t *TeamsClient) sendReminders(ctx context.Context, events []msteams.Calend
 		if err := t.saveNotices(ctx, n); err != nil {
 			log.Err(err).Msg("Failed to save the meeting reminders")
 		}
+	}
+	return next
+}
+
+// reminderRetry is how soon a reminder that could not be posted is tried again.
+const reminderRetry = time.Minute
+
+// sooner is the earlier of next and at, where a zero next is none yet.
+func sooner(next, at time.Time) time.Time {
+	if next.IsZero() || at.Before(next) {
+		return at
 	}
 	return next
 }

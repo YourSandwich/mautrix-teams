@@ -369,3 +369,33 @@ func TestUpcomingLoopWakesWhenANoticeIsDue(t *testing.T) {
 		t.Errorf("passes %v; want a read, then a due pass from the last read", reads)
 	}
 }
+
+func TestAReminderNotPostedIsTriedAgainBeforeItsMeeting(t *testing.T) {
+	ctx := context.Background()
+	tc, bot := newNoticesConnector(t)
+	client := newNoticesClient(tc, "login", nil)
+	start := time.Date(2026, 11, 12, 9, 0, 0, 0, time.UTC)
+	events := []msteams.CalendarEvent{reminderEvent("elsewhere", start)}
+	client.UserLogin.User.ManagementRoom = ""
+	if next := client.sendReminders(ctx, events, start.Add(-4*time.Minute), reminderLeadTest); !next.Equal(start.Add(-3 * time.Minute)) {
+		t.Errorf("no room: next pass at %v, want a minute later", next)
+	}
+	client.UserLogin.User.ManagementRoom = managementRoomID
+	bot.failSends = 1
+	if next := client.sendReminders(ctx, events, start.Add(-3*time.Minute), reminderLeadTest); !next.Equal(start.Add(-2 * time.Minute)) {
+		t.Errorf("send refused: next pass at %v, want a minute later", next)
+	}
+	if next := client.sendReminders(ctx, events, start.Add(-2*time.Minute), reminderLeadTest); len(bot.sent) != 1 || !next.IsZero() {
+		t.Errorf("%d sent, next pass at %v; want the reminder posted on the retry and no pass after it", len(bot.sent), next)
+	}
+	bot.failSends = 1
+	late := []msteams.CalendarEvent{reminderEvent("late", start)}
+	if next := client.sendReminders(ctx, late, start.Add(-30*time.Second), reminderLeadTest); !next.IsZero() {
+		t.Errorf("send refused under a minute before the start: next pass at %v, want none", next)
+	}
+	bot.failSends = 1
+	both := []msteams.CalendarEvent{reminderEvent("retried", start), reminderEvent("later", start.Add(time.Hour))}
+	if next := client.sendReminders(ctx, both, start.Add(-4*time.Minute), reminderLeadTest); !next.Equal(start.Add(-3 * time.Minute)) {
+		t.Errorf("a retry and a later reminder: next pass at %v, want the retry", next)
+	}
+}
