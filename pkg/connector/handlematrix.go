@@ -470,7 +470,7 @@ func (t *TeamsClient) matrixHTMLToTeams(in string) (string, []msteams.Mention) {
 			return match
 		}
 		idx := len(mentions)
-		mentions = append(mentions, msteams.Mention{UserID: mri})
+		mentions = append(mentions, msteams.Mention{UserID: mri, DisplayName: html.UnescapeString(name)})
 		return fmt.Sprintf(
 			`<span itemscope="" itemtype="http://schema.skype.com/Mention" itemid="%d">%s</span>`,
 			idx, name,

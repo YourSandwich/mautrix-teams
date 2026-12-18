@@ -163,9 +163,10 @@ func buildProperties(opts SendOptions) any {
 func mentionsJSON(mentions []Mention) string {
 	type mentionEntry struct {
 		Type        string `json:"@type"`
-		ItemID      int    `json:"itemid"`
+		ItemID      string `json:"itemid"`
 		MRI         string `json:"mri"`
 		MentionType string `json:"mentionType"`
+		DisplayName string `json:"displayName,omitempty"`
 	}
 	entries := make([]mentionEntry, 0, len(mentions))
 	for i, m := range mentions {
@@ -174,9 +175,10 @@ func mentionsJSON(mentions []Mention) string {
 		}
 		entries = append(entries, mentionEntry{
 			Type:        "http://schema.skype.com/Mention",
-			ItemID:      i,
+			ItemID:      strconv.Itoa(i),
 			MRI:         m.UserID,
 			MentionType: "person",
+			DisplayName: m.DisplayName,
 		})
 	}
 	if len(entries) == 0 {
@@ -1070,9 +1072,12 @@ func parsePropertiesFiles(props map[string]any) []SharedFile {
 	return out
 }
 
-// parsePropertiesMentions decodes properties.mentions. The slice index must
-// match the inline span itemid, so non-person entries (bots, @channel) are kept
-// as empty-MRI placeholders rather than dropped, which would shift the indices.
+// maxMentions bounds the itemid an incoming mention entry may name, since the
+// itemid sizes the list.
+const maxMentions = 1024
+
+// parsePropertiesMentions decodes properties.mentions into a list indexed by the inline span's itemid: each entry
+// at its own itemid, else at its place in the list. Channel and everyone entries keep their thread id for the reader.
 func parsePropertiesMentions(props map[string]any) []Mention {
 	if len(props) == 0 {
 		return nil
@@ -1100,14 +1105,29 @@ func parsePropertiesMentions(props map[string]any) []Mention {
 		data = b
 	}
 	var entries []struct {
-		MRI string `json:"mri"`
+		ItemID json.RawMessage `json:"itemid"`
+		MRI    string          `json:"mri"`
 	}
 	if err := json.Unmarshal(data, &entries); err != nil {
 		return nil
 	}
-	out := make([]Mention, len(entries))
+	var out []Mention
 	for i, e := range entries {
-		out[i] = Mention{UserID: e.MRI}
+		at := i
+		if itemID := normaliseID(e.ItemID); itemID != "" {
+			n, err := strconv.Atoi(itemID)
+			if err != nil {
+				continue
+			}
+			at = n
+		}
+		if at < 0 || at >= maxMentions {
+			continue
+		}
+		if at >= len(out) {
+			out = append(out, make([]Mention, at+1-len(out))...)
+		}
+		out[at] = Mention{UserID: e.MRI}
 	}
 	return out
 }

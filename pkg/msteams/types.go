@@ -154,7 +154,8 @@ type Reaction struct {
 }
 
 type Mention struct {
-	UserID string `json:"mri"`
+	UserID      string `json:"mri"`
+	DisplayName string `json:"displayName,omitempty"`
 }
 
 type EventType string
