@@ -45,8 +45,6 @@ type Config struct {
 	SyncMeetingChats  *bool `yaml:"sync_meeting_chats"`  // 19:meeting_*@thread.v2 - calendar-driven meeting chats
 	SyncSystemThreads bool  `yaml:"sync_system_threads"` // 48:notes / 48:notifications / 48:calllogs etc.
 
-	Backfill BackfillConfig `yaml:"backfill"`
-
 	// MarkDeletedAsEdit, when true, treats Teams-side deletes as edits to a
 	// "(deleted)" placeholder instead of redacting on the Matrix side.
 	// Matrix→Teams deletes are always permanent.
@@ -59,8 +57,6 @@ type Config struct {
 	// is always forwarded.
 	Presence PresenceConfig `yaml:"presence"`
 
-	Endpoints EndpointConfig `yaml:"endpoints"`
-
 	Calls CallsConfig `yaml:"calls"`
 
 	MatrixToTeams RoomChanges `yaml:"matrix_to_teams"`
@@ -70,11 +66,6 @@ type Config struct {
 	chatNameTemplate    *template.Template `yaml:"-"`
 	// What group chat rooms advertise, per MatrixToTeams.
 	groupCaps *event.RoomFeatures `yaml:"-"`
-}
-
-type BackfillConfig struct {
-	ConversationCount int  `yaml:"conversation_count"`
-	Enabled           bool `yaml:"enabled"`
 }
 
 // PresenceConfig toggles the two outbound presence channels to Teams. The
@@ -146,37 +137,6 @@ func (c RoomChanges) Renames() bool  { return c.Rename == nil || *c.Rename }
 func (c RoomChanges) Pins() bool     { return c.Pin == nil || *c.Pin }
 func (c RoomChanges) Pictures() bool { return c.Picture == nil || *c.Picture }
 
-// EndpointConfig lets the operator override Teams API hosts. Empty fields fall
-// back to the package defaults (commercial cloud).
-type EndpointConfig struct {
-	ChatSvc string `yaml:"chat_svc"`
-	AuthSvc string `yaml:"auth_svc"`
-	MT      string `yaml:"mt"`
-	Trouter string `yaml:"trouter"`
-	AMS     string `yaml:"ams"`
-}
-
-// Resolved returns the EndpointConfig with defaults substituted in for any
-// empty field.
-func (e EndpointConfig) Resolved() EndpointConfig {
-	if e.ChatSvc == "" {
-		e.ChatSvc = msteams.DefaultChatSvcBase
-	}
-	if e.AuthSvc == "" {
-		e.AuthSvc = msteams.DefaultAuthSvcBase
-	}
-	if e.MT == "" {
-		e.MT = msteams.DefaultMTBase
-	}
-	if e.Trouter == "" {
-		e.Trouter = msteams.DefaultTrouterBase
-	}
-	if e.AMS == "" {
-		e.AMS = msteams.DefaultAMSBase
-	}
-	return e
-}
-
 type umConfig Config
 
 func (c *Config) UnmarshalYAML(node *yaml.Node) error {
@@ -226,16 +186,9 @@ func upgradeConfig(helper up.Helper) {
 	helper.Copy(up.Bool, "sync_meeting_chats")
 	helper.Copy(up.Bool, "sync_system_threads")
 	helper.Copy(up.Bool, "sync_channels")
-	helper.Copy(up.Int, "backfill", "conversation_count")
-	helper.Copy(up.Bool, "backfill", "enabled")
 	helper.Copy(up.Bool, "presence", "send_matrix_typing")
 	helper.Copy(up.Bool, "presence", "send_matrix_read_receipts")
 	helper.Copy(up.Bool, "presence", "sync_teams_presence")
-	helper.Copy(up.Str, "endpoints", "chat_svc")
-	helper.Copy(up.Str, "endpoints", "auth_svc")
-	helper.Copy(up.Str, "endpoints", "mt")
-	helper.Copy(up.Str, "endpoints", "trouter")
-	helper.Copy(up.Str, "endpoints", "ams")
 	helper.Copy(up.Str, "calls", "stun_server")
 	helper.Copy(up.Bool, "calls", "upcoming_meetings")
 	helper.Copy(up.Bool, "calls", "meeting_agenda")

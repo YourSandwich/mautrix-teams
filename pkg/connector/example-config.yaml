@@ -25,13 +25,6 @@ sync_channels:        true   # Team channels (19:...@thread.tacv2)
 sync_meeting_chats:   true   # Calendar-driven meeting chats (19:meeting_...) - grouped under a "Meetings" sub-space
 sync_system_threads:  false  # 48:notes / 48:notifications / 48:calllogs
 
-# Options for backfilling message history from Teams.
-backfill:
-    # Number of conversations to fetch when syncing on startup.
-    conversation_count: 20
-    # Enable message backfill at all.
-    enabled: true
-
 # Which presence-like signals Matrix should push up into Teams. Incoming
 # (Teams -> Matrix) typing and read receipts are always forwarded; these flags
 # only gate the outbound direction. Omit or leave true for the default
@@ -69,14 +62,6 @@ teams_to_matrix:
     pins: true
     # A group chat's picture becomes the room's avatar.
     picture: true
-
-# Override Teams API endpoints. Leave empty to use the commercial-cloud defaults.
-endpoints:
-    chat_svc: ""
-    auth_svc: ""
-    mt: ""
-    trouter: ""
-    ams: ""
 
 # Teams calls. Only the call-test command places calls so far.
 calls:
