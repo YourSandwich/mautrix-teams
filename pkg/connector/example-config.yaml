@@ -60,7 +60,8 @@ teams_to_matrix:
     # A group chat's picture becomes the room's avatar.
     picture: true
 
-# Teams calls. Only the call-test command places calls so far.
+# Teams calls and meetings. The call-test command works without element_call;
+# joining, starting or answering a call from Matrix needs element_call below.
 calls:
     # STUN server (host:port) the bridge uses to learn its public address for
     # call media. Leave empty to offer only the host's own addresses.
