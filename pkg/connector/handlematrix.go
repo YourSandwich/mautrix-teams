@@ -374,14 +374,19 @@ func (t *TeamsClient) HandleMatrixReadReceipt(ctx context.Context, msg *bridgev2
 }
 
 func (t *TeamsClient) HandleMatrixTyping(ctx context.Context, msg *bridgev2.MatrixTyping) error {
-	if !t.IsLoggedIn() || !msg.IsTyping || !t.Main.Config.Presence.SendTyping() {
+	if !t.IsLoggedIn() {
 		return nil
 	}
+	return t.typingToTeams(ctx, msg)
+}
+
+// typingToTeams shows a Matrix user's typing in Teams and clears it when they stop.
+func (t *TeamsClient) typingToTeams(ctx context.Context, msg *bridgev2.MatrixTyping) error {
 	threadID := teamsid.ParsePortalID(msg.Portal.ID)
-	if threadID == "" {
+	if threadID == "" || !t.Main.Config.Presence.SendTyping() {
 		return nil
 	}
-	return t.Client.SendTyping(ctx, threadID)
+	return t.Client.SendTyping(ctx, threadID, msg.IsTyping)
 }
 
 func (t *TeamsClient) HandleMatrixRoomName(ctx context.Context, msg *bridgev2.MatrixRoomName) (bool, error) {

@@ -223,16 +223,21 @@ func (c *Client) DeleteMessage(ctx context.Context, threadID, messageID string) 
 	return c.doJSON(ctx, "DELETE", endpoint, AuthSkype, nil, nil)
 }
 
-func (c *Client) SendTyping(ctx context.Context, threadID string) error {
+// SendTyping shows the user typing in the chat, or with typing false clears it.
+func (c *Client) SendTyping(ctx context.Context, threadID string, typing bool) error {
 	if threadID == "" {
 		return nil
+	}
+	messageType := "Control/Typing"
+	if !typing {
+		messageType = "Control/ClearTyping"
 	}
 	// Typing uses contenttype "Application/Message" - Teams silently ignores
 	// the POST when contenttype is "text" even though messagetype is correct.
 	body := map[string]string{
 		"content":     "",
 		"contenttype": "Application/Message",
-		"messagetype": "Control/Typing",
+		"messagetype": messageType,
 	}
 	endpoint := c.chatSvcBaseURL() + "/v1/users/ME/conversations/" + url.PathEscape(threadID) + "/messages"
 	return c.doJSON(ctx, "POST", endpoint, AuthSkype, body, nil)
