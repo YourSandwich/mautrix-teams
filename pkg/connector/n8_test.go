@@ -17,9 +17,12 @@ package connector
 
 import (
 	"context"
+	"slices"
 	"testing"
 
 	"maunium.net/go/mautrix/bridgev2"
+	"maunium.net/go/mautrix/bridgev2/bridgeconfig"
+	"maunium.net/go/mautrix/bridgev2/matrix"
 	"maunium.net/go/mautrix/event"
 	"maunium.net/go/mautrix/id"
 )
@@ -59,11 +62,28 @@ func TestNetworkIconUploadsOnceThenComesFromTheCache(t *testing.T) {
 }
 
 func TestNetworkIconLeavesTheBotAvatarToBridgev2(t *testing.T) {
-	t.Chdir(t.TempDir())
-	bot := &iconBot{}
-	tc := &TeamsConnector{br: &bridgev2.Bridge{Bot: bot}}
-	tc.uploadNetworkIcon(context.Background())
-	if bot.uploads != 1 || len(bot.avatars) != 0 {
-		t.Errorf("%d uploads, bot avatar set to %q; want 1 upload and appservice.bot.avatar left to bridgev2", bot.uploads, bot.avatars)
+	for _, key := range []string{"mxc://example.org/chosen", "remove"} {
+		if avatars := n8BotAvatars(t, key); len(avatars) != 0 {
+			t.Errorf("appservice.bot.avatar %q: the bridge set the bot avatar to %q", key, avatars)
+		}
 	}
+}
+
+func TestNetworkIconIsTheBotAvatarWhileTheKeyIsEmpty(t *testing.T) {
+	if avatars := n8BotAvatars(t, ""); !slices.Equal(avatars, []id.ContentURIString{n8Icon}) {
+		t.Errorf("empty appservice.bot.avatar: bot avatar set to %q, want the icon %q", avatars, n8Icon)
+	}
+}
+
+// n8BotAvatars is every bot avatar the first start sets with appservice.bot.avatar at key.
+func n8BotAvatars(t *testing.T, key string) []id.ContentURIString {
+	t.Chdir(t.TempDir())
+	cfg := &bridgeconfig.Config{AppService: bridgeconfig.AppserviceConfig{Bot: bridgeconfig.BotUserConfig{Avatar: key}}}
+	bot := &iconBot{}
+	tc := &TeamsConnector{br: &bridgev2.Bridge{Bot: bot, Matrix: &matrix.Connector{Config: cfg}}}
+	tc.uploadNetworkIcon(context.Background())
+	if bot.uploads != 1 {
+		t.Errorf("appservice.bot.avatar %q: %d uploads, want 1", key, bot.uploads)
+	}
+	return bot.avatars
 }
