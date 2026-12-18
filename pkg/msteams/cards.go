@@ -16,12 +16,14 @@
 package msteams
 
 import (
+	"bytes"
 	"encoding/base64"
 	"encoding/json"
 	"html"
 	"net/url"
 	"regexp"
 	"strings"
+	"unicode/utf8"
 )
 
 var swiftCardRe = regexp.MustCompile(`(?s)<URIObject type="SWIFT\.1"[^>]*>.*?<Swift b64="([^"]+)"`)
@@ -29,58 +31,209 @@ var mentionSpanRe = regexp.MustCompile(`(?s)<span[^>]*>(.*?)</span>`)
 var boldRe = regexp.MustCompile(`\*\*([^*]+)\*\*`)
 var mdLinkRe = regexp.MustCompile(`\[([^\]]+)\]\(([^)]+)\)`)
 
+// cardEntry is one card of a message, as SWIFT attachments and properties.cards both carry it.
+type cardEntry struct {
+	Content json.RawMessage `json:"content"`
+}
+
 // RenderSwiftCards renders a message's SWIFT.1 Adaptive Cards as plain text and HTML; ok is false without one.
 func RenderSwiftCards(content string) (plain, htmlOut string, ok bool) {
-	matches := swiftCardRe.FindAllStringSubmatch(content, -1)
-	if len(matches) == 0 {
-		return "", "", false
-	}
-	var p, h strings.Builder
-	rendered := false
-	for _, m := range matches {
+	var cards []cardEntry
+	for _, m := range swiftCardRe.FindAllStringSubmatch(content, -1) {
 		raw, err := base64.StdEncoding.DecodeString(m[1])
 		if err != nil {
 			continue
 		}
 		var activity struct {
-			Attachments []struct {
-				Content json.RawMessage `json:"content"`
-			} `json:"attachments"`
+			Attachments []cardEntry `json:"attachments"`
 		}
-		if err := json.Unmarshal(raw, &activity); err != nil {
-			continue
-		}
-		for _, att := range activity.Attachments {
-			var card struct {
-				Body    []json.RawMessage `json:"body"`
-				Actions []struct {
-					Type  string `json:"type"`
-					Title string `json:"title"`
-					URL   string `json:"url"`
-				} `json:"actions"`
-			}
-			if err := json.Unmarshal(att.Content, &card); err != nil {
-				continue
-			}
-			renderCardBlocks(card.Body, &p, &h)
-			for _, a := range card.Actions {
-				if a.Type != "Action.OpenUrl" || !linkable(a.URL) {
-					continue
-				}
-				title := a.Title
-				if title == "" {
-					title = a.URL
-				}
-				p.WriteString("\n🔗 " + title + ": " + a.URL + "\n")
-				h.WriteString(`<p>🔗 <a href="` + html.EscapeString(a.URL) + `">` + html.EscapeString(title) + `</a></p>`)
-			}
-			rendered = true
+		if json.Unmarshal(raw, &activity) == nil {
+			cards = append(cards, activity.Attachments...)
 		}
 	}
-	if !rendered {
+	return renderCards(cards)
+}
+
+// RenderPropertyCards renders a message's properties.cards, the JSON text of a list of cards or the list itself, as
+// plain text and HTML; ok is false without a card.
+func RenderPropertyCards(v any) (plain, htmlOut string, ok bool) {
+	text, isText := v.(string)
+	if !isText {
+		raw, err := json.Marshal(v)
+		if err != nil {
+			return "", "", false
+		}
+		text = string(raw)
+	}
+	var cards []cardEntry
+	if json.Unmarshal([]byte(text), &cards) != nil {
+		return "", "", false
+	}
+	return renderCards(cards)
+}
+
+// renderCards renders each card's blocks and links; a card with no rendered block shows as a line naming it a card,
+// with the texts and the link it holds, so a card is never an empty message.
+func renderCards(cards []cardEntry) (plain, htmlOut string, ok bool) {
+	var p, h strings.Builder
+	for _, c := range cards {
+		var card map[string]json.RawMessage
+		if json.Unmarshal(c.Content, &card) != nil || card == nil {
+			continue
+		}
+		var cp, ch strings.Builder
+		renderCardBlocks(rawList(card["body"]), &cp, &ch)
+		fallback := strings.TrimSpace(cp.String()) == ""
+		link := ""
+		if fallback {
+			var texts []string
+			texts, link = cardTexts(c.Content)
+			cp.Reset()
+			ch.Reset()
+			writeCardFallback(texts, &cp, &ch)
+		}
+		linked := renderCardActions(card["actions"], &cp, &ch)
+		if fallback && !linked && link != "" {
+			cp.WriteString("\n🔗 " + link + "\n")
+			ch.WriteString(`<p>🔗 <a href="` + html.EscapeString(link) + `">` + html.EscapeString(link) + `</a></p>`)
+		}
+		p.WriteString(cp.String())
+		h.WriteString(ch.String())
+		ok = true
+	}
+	if !ok {
 		return "", "", false
 	}
 	return strings.Trim(p.String(), "\n"), strings.Trim(h.String(), "\n"), true
+}
+
+// renderCardActions writes a card's web and mail links and reports whether it wrote one.
+func renderCardActions(raw json.RawMessage, p, h *strings.Builder) bool {
+	var actions []struct {
+		Type  string `json:"type"`
+		Title string `json:"title"`
+		URL   string `json:"url"`
+	}
+	if json.Unmarshal(raw, &actions) != nil {
+		return false
+	}
+	linked := false
+	for _, a := range actions {
+		if a.Type != "Action.OpenUrl" || !linkable(a.URL) {
+			continue
+		}
+		title := a.Title
+		if title == "" {
+			title = a.URL
+		}
+		p.WriteString("\n🔗 " + title + ": " + a.URL + "\n")
+		h.WriteString(`<p>🔗 <a href="` + html.EscapeString(a.URL) + `">` + html.EscapeString(title) + `</a></p>`)
+		linked = true
+	}
+	return linked
+}
+
+const (
+	cardFallbackHeading = "Card:"
+	cardFallbackEmpty   = "open it in Teams to see it"
+	maxCardTexts        = 4
+	maxCardTextBytes    = 500
+)
+
+func writeCardFallback(texts []string, p, h *strings.Builder) {
+	if len(texts) == 0 {
+		p.WriteString(cardFallbackHeading + " " + cardFallbackEmpty + "\n")
+		h.WriteString("<p><b>" + cardFallbackHeading + "</b> " + cardFallbackEmpty + "</p>")
+		return
+	}
+	plain, markup := make([]string, len(texts)), make([]string, len(texts))
+	for i, text := range texts {
+		plain[i], markup[i] = cardTextPlain(text), cardTextHTML(text)
+	}
+	p.WriteString(cardFallbackHeading + " " + strings.Join(plain, " - ") + "\n")
+	h.WriteString("<p><b>" + cardFallbackHeading + "</b> " + strings.Join(markup, " - ") + "</p>")
+}
+
+// cardTexts reads a card's texts and its first web or mail link in document order, leaving out the card's own
+// actions, which render as links: at most maxCardTexts texts of maxCardTextBytes together, the last cut on a rune
+// boundary. One pass over the tokens; the decoder matches the delimiters and bounds the nesting.
+func cardTexts(raw json.RawMessage) (texts []string, link string) {
+	type frame struct {
+		object, wantKey bool
+		key             string
+	}
+	var stack []frame
+	room := maxCardTextBytes
+	take := func(key, s string) {
+		switch key {
+		case "text", "title", "subtitle", "altText":
+			if s = strings.TrimSpace(s); s == "" || len(texts) == maxCardTexts || room == 0 {
+				return
+			}
+			if len(s) > room {
+				cut := room
+				for cut > 0 && !utf8.RuneStart(s[cut]) {
+					cut--
+				}
+				s, room = s[:cut]+"…", 0
+			} else {
+				room -= len(s)
+			}
+			texts = append(texts, s)
+		case "url":
+			if link == "" && linkable(s) {
+				link = s
+			}
+		}
+	}
+	dec := json.NewDecoder(bytes.NewReader(raw))
+	for (len(texts) < maxCardTexts && room > 0) || link == "" {
+		tok, err := dec.Token()
+		if err != nil {
+			break
+		}
+		top := len(stack) - 1
+		if key, isKey := tok.(string); isKey && top >= 0 && stack[top].wantKey {
+			stack[top].key, stack[top].wantKey = key, false
+			if key == "actions" && top == 0 {
+				var skipped json.RawMessage
+				if dec.Decode(&skipped) != nil {
+					break
+				}
+				stack[top].wantKey = true
+			}
+			continue
+		}
+		switch tok := tok.(type) {
+		case json.Delim:
+			switch tok {
+			case '{':
+				stack = append(stack, frame{object: true, wantKey: true})
+				continue
+			case '[':
+				stack = append(stack, frame{})
+				continue
+			}
+			stack = stack[:top]
+		case string:
+			if top >= 0 {
+				take(stack[top].key, tok)
+			}
+		}
+		if n := len(stack) - 1; n >= 0 && stack[n].object {
+			stack[n].wantKey = true
+		}
+	}
+	return texts, link
+}
+
+// rawList is a JSON list's items, none when raw holds no list.
+func rawList(raw json.RawMessage) []json.RawMessage {
+	var items []json.RawMessage
+	if json.Unmarshal(raw, &items) != nil {
+		return nil
+	}
+	return items
 }
 
 func renderCardBlocks(blocks []json.RawMessage, p, h *strings.Builder) {

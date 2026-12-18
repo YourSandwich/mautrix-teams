@@ -22,6 +22,7 @@ import (
 	"regexp"
 	"strings"
 	"testing"
+	"unicode/utf8"
 )
 
 // Fixture mirrors a real captured RichText/Media_Card message (URIObject with
@@ -167,15 +168,116 @@ func FuzzRenderSwiftCards(f *testing.F) {
 		f.Add([]byte(activity), "")
 	}
 	f.Add([]byte("{"), `<URIObject type="SWIFT.1"><Swift b64="!!!" /></URIObject>`)
+	f.Add([]byte(propertyCards), `[{"content":{"actions":[{"type":"Action.OpenUrl","url":"https://example.com"}],"images":[{"url":"x"}]}}]`)
 	f.Fuzz(func(t *testing.T, activity []byte, content string) {
-		for _, c := range []string{content, swiftContent(activity)} {
-			plain, htmlOut, ok := RenderSwiftCards(c)
+		check := func(plain, htmlOut string, ok bool) {
 			if !ok && (plain != "" || htmlOut != "") {
 				t.Errorf("no card rendered, but text returned: %q %q", plain, htmlOut)
 			}
+			if ok && strings.TrimSpace(plain) == "" {
+				t.Errorf("a card rendered as an empty message: %q", htmlOut)
+			}
 			checkCardHTML(t, htmlOut)
 		}
+		for _, c := range []string{content, swiftContent(activity)} {
+			check(RenderSwiftCards(c))
+		}
+		check(RenderPropertyCards(string(activity)))
+		check(RenderPropertyCards(content))
 	})
+}
+
+// swiftCard is a SWIFT message of one card given as JSON text, so its keys keep their order.
+func swiftCard(card string) string {
+	return swiftContent([]byte(`{"attachments":[{"contentType":"application/vnd.microsoft.card.adaptive","content":` + card + `}]}`))
+}
+
+func TestCardWithNoRenderedBlockShowsAsACardLine(t *testing.T) {
+	for _, tc := range []struct{ name, card, plain, html string }{
+		{"a picture alone", `{"type":"AdaptiveCard","body":[{"type":"Image","url":"https://example.com/chart.png","altText":"Build chart"}]}`,
+			"Card: Build chart\n\n🔗 https://example.com/chart.png",
+			`<p><b>Card:</b> Build chart</p><p>🔗 <a href="https://example.com/chart.png">https://example.com/chart.png</a></p>`},
+		{"a hero card in document order, its own action as its link",
+			`{"title":"Weekly report","subtitle":"Week 46","text":"All teams on track","images":[{"url":"https://example.com/i.png"}],` +
+				`"actions":[{"type":"Action.OpenUrl","title":"Open report","url":"https://example.com/r"}]}`,
+			"Card: Weekly report - Week 46 - All teams on track\n\n🔗 Open report: https://example.com/r",
+			`<p><b>Card:</b> Weekly report - Week 46 - All teams on track</p><p>🔗 <a href="https://example.com/r">Open report</a></p>`},
+		{"the first web link, past one that is not",
+			`{"body":[{"type":"RichTextBlock","inlines":[{"type":"TextRun","text":"Table of builds"}]},{"type":"Image","url":"javascript:alert(1)"},` +
+				`{"type":"Table","rows":[{"cells":[{"items":[{"type":"Image","url":"https://example.com/b.png"}]}]}]},{"type":"Image","url":"https://example.com/c.png"}]}`,
+			"Card: Table of builds\n\n🔗 https://example.com/b.png",
+			`<p><b>Card:</b> Table of builds</p><p>🔗 <a href="https://example.com/b.png">https://example.com/b.png</a></p>`},
+		{"actions inside the body are its texts and link",
+			`{"body":[{"type":"ActionSet","actions":[{"type":"Action.OpenUrl","title":"Open the build","url":"https://example.com/build"}]}]}`,
+			"Card: Open the build\n\n🔗 https://example.com/build",
+			`<p><b>Card:</b> Open the build</p><p>🔗 <a href="https://example.com/build">https://example.com/build</a></p>`},
+		{"nothing to show", `{"body":[{"type":"Image","url":"javascript:alert(1)"}],"actions":[{"type":"Action.Submit","title":"Send"}]}`,
+			"Card: open it in Teams to see it", `<p><b>Card:</b> open it in Teams to see it</p>`},
+		{"a body that is no list", `{"body":"x","title":"Poll"}`, "Card: Poll", `<p><b>Card:</b> Poll</p>`},
+		{"keys after the card's own actions", `{"actions":[{"type":"Action.Submit","title":"Send"}],"title":"Vote"}`, "Card: Vote", `<p><b>Card:</b> Vote</p>`},
+		{"blank blocks", `{"body":[{"type":"TextBlock","text":" "}],"altText":"Chart"}`, "Card: Chart", `<p><b>Card:</b> Chart</p>`},
+	} {
+		plain, htmlOut, ok := RenderSwiftCards(swiftCard(tc.card))
+		if !ok || plain != tc.plain || htmlOut != tc.html {
+			t.Errorf("%s: %v\n%q\n%q\nwant\n%q\n%q", tc.name, ok, plain, htmlOut, tc.plain, tc.html)
+		}
+	}
+}
+
+func TestCardLineIsShortAndEscaped(t *testing.T) {
+	plain, htmlOut, _ := RenderSwiftCards(swiftCard(`{"body":[{"type":"RichTextBlock","inlines":[` +
+		`{"text":"<script>a</script>"},{"text":"b"},{"text":"c"},{"text":"d"},{"text":"e"}]}],"images":[{"url":"https://example.com/?q=\"><svg>"}]}`))
+	if want := "Card: <script>a</script> - b - c - d\n\n🔗 https://example.com/?q=\"><svg>"; plain != want {
+		t.Errorf("plain %q, want %q", plain, want)
+	}
+	if want := `<p><b>Card:</b> &lt;script&gt;a&lt;/script&gt; - b - c - d</p>` +
+		`<p>🔗 <a href="https://example.com/?q=&#34;&gt;&lt;svg&gt;">https://example.com/?q=&#34;&gt;&lt;svg&gt;</a></p>`; htmlOut != want {
+		t.Errorf("html %q, want %q", htmlOut, want)
+	}
+	checkCardHTML(t, htmlOut)
+	texts, _ := cardTexts(json.RawMessage(`{"a":{"text":"` + strings.Repeat("x", 301) + `"},"b":[{"text":"` + strings.Repeat("é", 300) + `"}]}`))
+	if len(texts) != 2 || len(texts[0])+len(texts[1]) > maxCardTextBytes+len("…") || !strings.HasSuffix(texts[1], "é…") || !utf8.ValidString(texts[1]) {
+		t.Errorf("texts over the cap: %d texts, %d bytes", len(texts), len(strings.Join(texts, "")))
+	}
+}
+
+func TestCardsThatAreNoCard(t *testing.T) {
+	deep := `{"body":` + strings.Repeat("[", 5000) + strings.Repeat("]", 5000) + `}`
+	plain, _, ok := RenderSwiftCards(swiftCard(deep))
+	if !ok || plain != "Card: open it in Teams to see it" {
+		t.Errorf("deeply nested card: %v %q", ok, plain)
+	}
+	for name, activity := range map[string]string{
+		"null content":    `{"attachments":[{"content":null}]}`,
+		"no content":      `{"attachments":[{"contentType":"application/vnd.microsoft.card.adaptive"}]}`,
+		"a string":        `{"attachments":[{"content":"{\"body\":[]}"}]}`,
+		"cut-off content": `{"attachments":[{"content":{"body":[`,
+	} {
+		if plain, htmlOut, ok := RenderSwiftCards(swiftContent([]byte(activity))); ok {
+			t.Errorf("%s: rendered %q %q", name, plain, htmlOut)
+		}
+	}
+}
+
+// propertyCards is properties.cards in the shape purple-teams and rusty-teams read: JSON text of a list of entries.
+const propertyCards = `[{"cardClientId":"c1","appId":"app","contentType":"application/vnd.microsoft.card.adaptive",` +
+	`"content":{"type":"AdaptiveCard","body":[{"type":"TextBlock","text":"Meeting notes are ready"}]}}]`
+
+func TestRenderPropertyCards(t *testing.T) {
+	var list any
+	if err := json.Unmarshal([]byte(propertyCards), &list); err != nil {
+		t.Fatal(err)
+	}
+	for name, cards := range map[string]any{"JSON text": propertyCards, "a list": list} {
+		if plain, htmlOut, ok := RenderPropertyCards(cards); !ok || plain != "Meeting notes are ready" || htmlOut != "<p>Meeting notes are ready</p>" {
+			t.Errorf("%s: %v %q %q", name, ok, plain, htmlOut)
+		}
+	}
+	for _, none := range []any{nil, "", "[]", []any{}, 1.0, `[{"contentType":`, `[{"cardClientId":"c1"}]`, `{"content":{"body":[]}}`} {
+		if plain, htmlOut, ok := RenderPropertyCards(none); ok {
+			t.Errorf("%#v: rendered %q %q", none, plain, htmlOut)
+		}
+	}
 }
 
 func swiftContent(activity []byte) string {

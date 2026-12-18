@@ -772,14 +772,11 @@ func (t *TeamsClient) convertIncomingMessage(
 	replyParent := msteams.ExtractReplyParent(content)
 	// Cards arrive under several message types, so the content decides, not data.MessageType.
 	if plain, cardHTML, ok := msteams.RenderSwiftCards(content); ok {
-		cardContent := &event.MessageEventContent{MsgType: event.MsgText, Body: plain}
-		if cardHTML != "" && cardHTML != plain {
-			cardContent.Format = event.FormatHTML
-			cardContent.FormattedBody = cardHTML
+		if part := textPart(plain, cardHTML); part != nil {
+			parts := []*bridgev2.ConvertedMessagePart{part}
+			t.keepEditRecord(ctx, data, parts)
+			return inThread(&bridgev2.ConvertedMessage{Parts: parts}, data, replyParent), nil
 		}
-		parts := []*bridgev2.ConvertedMessagePart{{Type: event.EventMessage, Content: cardContent}}
-		t.keepEditRecord(ctx, data, parts)
-		return inThread(&bridgev2.ConvertedMessage{Parts: parts}, data, replyParent), nil
 	}
 	parts := t.convertAttachments(ctx, intent, content)
 	parts = append(parts, t.convertSharedFiles(ctx, intent, data.SharedFiles)...)
@@ -787,23 +784,14 @@ func (t *TeamsClient) convertIncomingMessage(
 	body := msteams.StripReplyBlockquote(content)
 	body = msteams.StripAMSAttachments(body)
 	plain, html, mentioned := t.renderTeamsHTML(ctx, data.ThreadID, body, data.Mentions)
-	if strings.TrimSpace(plain) != "" {
-		plain, html = markImportance(plain, html, data.Properties)
-		content := &event.MessageEventContent{
-			MsgType: event.MsgText,
-			Body:    plain,
-		}
-		if html != "" && html != plain {
-			content.Format = event.FormatHTML
-			content.FormattedBody = html
-		}
+	if cardPlain, cardHTML, ok := msteams.RenderPropertyCards(data.Properties["cards"]); ok {
+		plain, html = withCards(plain, html, cardPlain, cardHTML)
+	}
+	if part := textPart(markImportance(plain, html, data.Properties)); part != nil {
 		if len(mentioned) > 0 {
-			content.Mentions = &event.Mentions{UserIDs: mentioned}
+			part.Content.Mentions = &event.Mentions{UserIDs: mentioned}
 		}
-		parts = append(parts, &bridgev2.ConvertedMessagePart{
-			Type:    event.EventMessage,
-			Content: content,
-		})
+		parts = append(parts, part)
 	}
 	if len(parts) == 0 {
 		return nil, bridgev2.ErrIgnoringRemoteEvent
@@ -817,6 +805,31 @@ func (t *TeamsClient) convertIncomingMessage(
 		}
 	}
 	return inThread(&bridgev2.ConvertedMessage{Parts: parts}, data, replyParent), nil
+}
+
+// textPart is a message's text as a Matrix part, none when the text is blank: an emoji-only message has the alt
+// texts of its pictures as its text, a card the line naming it, so no message goes out empty.
+func textPart(plain, htmlBody string) *bridgev2.ConvertedMessagePart {
+	if strings.TrimSpace(plain) == "" {
+		return nil
+	}
+	content := &event.MessageEventContent{MsgType: event.MsgText, Body: plain}
+	if htmlBody != "" && htmlBody != plain {
+		content.Format = event.FormatHTML
+		content.FormattedBody = htmlBody
+	}
+	return &bridgev2.ConvertedMessagePart{Type: event.EventMessage, Content: content}
+}
+
+// withCards puts a message's cards after its text; a text with no HTML form of its own is escaped for the HTML one.
+func withCards(plain, htmlBody, cardPlain, cardHTML string) (string, string) {
+	if strings.TrimSpace(plain) == "" {
+		return cardPlain, cardHTML
+	}
+	if htmlBody == "" || htmlBody == plain {
+		htmlBody = "<p>" + strings.ReplaceAll(html.EscapeString(plain), "\n", "<br>") + "</p>"
+	}
+	return plain + "\n\n" + cardPlain, htmlBody + cardHTML
 }
 
 // inThread places a converted message in its channel thread and under the message it quotes.
@@ -903,7 +916,7 @@ var importanceLabels = map[string]string{"high": "‚ùó Important", "urgent": "üî
 func markImportance(plain, htmlBody string, props map[string]any) (string, string) {
 	importance, _ := props["importance"].(string)
 	label := importanceLabels[importance]
-	if label == "" {
+	if label == "" || strings.TrimSpace(plain) == "" {
 		return plain, htmlBody
 	}
 	return label + "\n" + plain, "<p><strong>" + label + "</strong></p>" + htmlBody

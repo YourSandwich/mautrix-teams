@@ -7542,6 +7542,26 @@ components:
             fuller `FileCard` shape.
           x-embedded-json-schema:
             $ref: '#/components/schemas/SharedFileList'
+        cards:
+          type: string
+          description: |
+            JSON-encoded array of the cards a message carries, each with its card as `content`, an object,
+            and its `contentType` (`application/vnd.microsoft.card.adaptive` and others). The bridge also
+            accepts an already decoded array, and shows each card as it shows a SWIFT card. Read from two
+            other clients' code; no capture of ours shows it yet.
+          x-embedded-json-schema:
+            type: array
+            items:
+              type: object
+              properties:
+                contentType:
+                  type: string
+                content:
+                  type: object
+                cardClientId:
+                  type: string
+                appId:
+                  type: string
         edittime:
           oneOf:
             - type: string
@@ -7573,6 +7593,9 @@ components:
         - "pkg/msteams/trouter.go:editTimeFromProps"
         - "pkg/msteams/trouter.go:deletetimeFromProps"
         - "pkg/msteams/messages.go:ParseCallLog"
+        - "pkg/msteams/cards.go:RenderPropertyCards"
+        - "purple-teams@840530f teams_messages.c:289-300"
+        - "rusty-teams@cdbe248a crates/core/src/native/message.rs:210-227"
         - "Squads@f977552 src/api_types.rs:93-106"
         - "Squads@f977552 src/api_types.rs:156-174"
     MentionList:

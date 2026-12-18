@@ -597,6 +597,66 @@ func TestRepliesKeepTheirThreadAndQuote(t *testing.T) {
 	}
 }
 
+func TestCardMessagesAreNeverEmpty(t *testing.T) {
+	picture := base64.StdEncoding.EncodeToString([]byte(`{"attachments":[{"content":{"body":[{"type":"Image","url":"https://example.com/chart.png","altText":"Build chart"}]}}]}`))
+	cards := `[{"contentType":"application/vnd.microsoft.card.adaptive","content":{"type":"AdaptiveCard","body":[{"type":"TextBlock","text":"Meeting notes are ready"}]}}]`
+	cardList := []any{map[string]any{"content": map[string]any{"body": []any{map[string]any{"type": "TextBlock", "text": "Meeting notes are ready"}}}}}
+	for _, tc := range []struct {
+		name, content string
+		cards         any
+		body, html    string
+		htmlText      string
+	}{
+		{"a card with no rendered block", `<URIObject type="SWIFT.1"><Swift b64="` + picture + `" /></URIObject>`, nil,
+			"Card: Build chart\n\n🔗 https://example.com/chart.png",
+			`<p><b>Card:</b> Build chart</p><p>🔗 <a href="https://example.com/chart.png">https://example.com/chart.png</a></p>`, ""},
+		{"a card of the properties after the text", "<p>see below</p>", cards, "see below\n\nMeeting notes are ready", "<p>Meeting notes are ready</p>", "see below"},
+		{"the properties' cards as a list", "<p>see below</p>", cardList, "see below\n\nMeeting notes are ready", "<p>Meeting notes are ready</p>", "see below"},
+		{"a card of the properties alone", "", cards, "Meeting notes are ready", "<p>Meeting notes are ready</p>", ""},
+		{"a text with no HTML of its own, escaped", "a & b", cards, "a & b\n\nMeeting notes are ready", "<p>Meeting notes are ready</p>", "<p>a &amp; b</p>"},
+	} {
+		data := &msteams.Message{ThreadID: "19:cards@thread.tacv2", Content: tc.content, Properties: map[string]any{"cards": tc.cards}}
+		out, err := (&TeamsClient{}).convertIncomingMessage(context.Background(), nil, nil, data)
+		if err != nil || len(out.Parts) != 1 {
+			t.Fatalf("%s: %v, %+v", tc.name, err, out)
+		}
+		got := out.Parts[0].Content
+		if got.Body != tc.body || !strings.HasSuffix(got.FormattedBody, tc.html) || !strings.Contains(got.FormattedBody, tc.htmlText) || got.Format != event.FormatHTML {
+			t.Errorf("%s: body %q, html %q; want %q, html holding %q and ending in %q", tc.name, got.Body, got.FormattedBody, tc.body, tc.htmlText, tc.html)
+		}
+	}
+}
+
+func TestTextPartKeepsMentionsAndImportanceWithCards(t *testing.T) {
+	client, _, _ := newEditTestClient(t)
+	data := &msteams.Message{ThreadID: editChat, Mentions: []msteams.Mention{{UserID: editAlice}},
+		Content:    `<p><span itemscope="" itemtype="http://schema.skype.com/Mention" itemid="0">Alice Example</span> look</p>`,
+		Properties: map[string]any{"importance": "high", "cards": `[{"content":{"body":[{"type":"TextBlock","text":"Meeting notes are ready"}]}}]`}}
+	out, err := client.convertIncomingMessage(context.Background(), nil, nil, data)
+	if err != nil || len(out.Parts) != 1 {
+		t.Fatalf("%v, %+v", err, out)
+	}
+	got := out.Parts[0].Content
+	if got.Body != "❗ Important\nAlice Example look\n\nMeeting notes are ready" || !strings.HasPrefix(got.FormattedBody, "<p><strong>❗ Important</strong></p>") {
+		t.Errorf("body %q, html %q", got.Body, got.FormattedBody)
+	}
+	if got.Mentions == nil || len(got.Mentions.UserIDs) != 1 {
+		t.Errorf("mentions %+v; want the one person mentioned", got.Mentions)
+	}
+}
+
+func TestBlankMessagesAreIgnored(t *testing.T) {
+	for name, data := range map[string]*msteams.Message{
+		"blank text marked important": {Content: "<p> </p>", Properties: map[string]any{"importance": "high"}},
+		"no text and no card":         {Content: "", Properties: map[string]any{"cards": "[]"}},
+	} {
+		data.ThreadID = "19:chat@thread.v2"
+		if out, err := (&TeamsClient{}).convertIncomingMessage(context.Background(), nil, nil, data); err != bridgev2.ErrIgnoringRemoteEvent {
+			t.Errorf("%s: %v, %+v; want it ignored, never an empty message", name, err, out)
+		}
+	}
+}
+
 func TestSharedFileLinkPartEscapesItsLink(t *testing.T) {
 	for _, tc := range []struct {
 		name        string
