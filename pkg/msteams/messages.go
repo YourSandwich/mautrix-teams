@@ -650,14 +650,14 @@ func (c *Client) uploadAMS(ctx context.Context, threadID, name, contentType stri
 	if resp.StatusCode == http.StatusUnauthorized {
 		return nil, fmt.Errorf("ams register: %w", ErrTokenExpired)
 	}
-	if resp.StatusCode >= 400 {
-		return nil, fmt.Errorf("ams register: %d %s", resp.StatusCode, string(body))
-	}
 	var obj struct {
 		ID string `json:"id"`
 	}
-	if err := json.Unmarshal(body, &obj); err != nil || obj.ID == "" {
-		return nil, fmt.Errorf("ams register: bad response %s", string(body))
+	// The error reaches the room, so the answer's body goes to a capped debug line only.
+	if resp.StatusCode >= 400 || json.Unmarshal(body, &obj) != nil || obj.ID == "" {
+		c.log.Debug().Int("status", resp.StatusCode).Str("body", loggableBody(body[:min(len(body), maxLoggedBodyBytes)])).
+			Msg("AMS answered an upload's register with no object id")
+		return nil, fmt.Errorf("ams register: status %d without an object id", resp.StatusCode)
 	}
 	if !IsAMSObjectID(obj.ID) {
 		return nil, errors.New("ams register: the answer's object id has no AMS object id's shape")
