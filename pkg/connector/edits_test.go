@@ -263,6 +263,7 @@ func TestReceivedMessagesKeepWhatAnEditNeedsForTheUsersOwnOnly(t *testing.T) {
 	}
 	for name, content := range map[string]string{
 		"a voice message":          `<URIObject type="Audio.1/Message.1"><a href="https://eu-api.asm.skype.com/v1/objects/0/views/audio">Voice message</a></URIObject>`,
+		"a file":                   `<URIObject type="File.1" uri="https://eu-api.asm.skype.com/v1/objects/0-weu-d1-abc" url_thumbnail="https://eu-api.asm.skype.com/v1/objects/0-weu-d1-abc/views/thumbnail"><Title>a.pdf</Title><a href="https://eu-api.asm.skype.com/v1/objects/0-weu-d1-abc/views/original">a.pdf</a><OriginalName v="a.pdf"/><FileSize v="3"/></URIObject>`,
 		"a quote without a sender": `<blockquote itemtype="http://schema.skype.com/Reply" itemid="1"><p>x</p></blockquote>`,
 	} {
 		if _, ok := receivedEditRecord(content, nil); ok {
