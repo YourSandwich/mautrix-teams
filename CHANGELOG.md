@@ -198,6 +198,10 @@ Versioning](https://semver.org/spec/v2.0.0.html).
 - A picture or file from Matrix that Teams' media service refuses no longer
   shows the service's answer in the room: the notice names the status, and the
   answer's first 512 bytes go to the debug log only.
+- A message or edit sent from Matrix is now recognised as the bridge's own even
+  when Teams echoes it back before answering the send; such an early echo used
+  to be taken as a new message or edit from Teams. A send or edit that fails is
+  no longer counted as the bridge's own.
 
 ### Security
 
@@ -214,6 +218,13 @@ Versioning](https://semver.org/spec/v2.0.0.html).
   confusion, grow the handshake cache without bound, or cost CPU with an
   oversized RSA key or a repeated client certificate check. Two more concern
   session resumption, which the bridge doesn't turn on.
+- The bridge sends a login's OpenID token to the homeserver's LiveKit service
+  only over https: the service's address, from `rtc/transports` and from
+  `.well-known` alike, must be an absolute https address with a host, and a
+  redirect is followed only to such an address (at most ten, as before). Any
+  other address, such as http:// or one without a host, is refused and the
+  bridge does not connect to the LiveKit room. Errors from that request no
+  longer name the service's address in the log.
 
 ### Known limits
 
