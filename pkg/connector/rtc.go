@@ -22,6 +22,7 @@ import (
 	"net/http"
 	"strings"
 	"time"
+	"unicode"
 
 	"github.com/rs/zerolog"
 	"maunium.net/go/mautrix/appservice"
@@ -179,8 +180,58 @@ func (t *TeamsClient) keepLiveMeeting(log *zerolog.Logger, roomID id.RoomID, cal
 		t.liveCalls = map[id.RoomID]*liveCall{}
 	}
 	t.liveCalls[roomID] = call
+	t.setCallStarter(roomID, call.meeting.Initiator)
 	log.Info().Msg("Teams meeting is live")
 	log.Debug().Str("initiator", call.meeting.Initiator).Msg("Live Teams meeting's initiator")
+}
+
+// setCallStarter keeps who started the room's call, or forgets it for "". The caller holds liveCallsLock.
+func (t *TeamsClient) setCallStarter(roomID id.RoomID, mri string) {
+	if mri == "" {
+		delete(t.callStarters, roomID)
+		return
+	}
+	if t.callStarters == nil {
+		t.callStarters = map[id.RoomID]string{}
+	}
+	t.callStarters[roomID] = mri
+}
+
+// callStarterName is the display name of the Teams user who started the call a
+// notice with this verb reports, when the room's live state named them; "" when
+// the bridge doesn't know it.
+func (t *TeamsClient) callStarterName(ctx context.Context, roomID id.RoomID, verb string) string {
+	var mri string
+	t.liveCallsLock.Lock()
+	switch verb {
+	case callStartedVerb:
+		if live := t.liveCalls[roomID]; live != nil && live.meeting != nil {
+			mri = live.meeting.Initiator
+		}
+		// Also drops an earlier call's starter whose end notice never came.
+		t.setCallStarter(roomID, mri)
+	case callEndedVerb:
+		mri = t.callStarters[roomID]
+		delete(t.callStarters, roomID)
+	}
+	t.liveCallsLock.Unlock()
+	if mri == "" {
+		return ""
+	}
+	log := zerolog.Ctx(ctx)
+	ghost, err := t.Main.br.GetExistingGhostByID(ctx, teamsid.MakeUserID(mri))
+	if err != nil {
+		log.Warn().Err(err).Msg("Failed to read the ghost of a call's starter")
+		return ""
+	}
+	// A name holding a line break could forge a line of the plain body.
+	if ghost == nil || ghost.Name == "" || ghost.Name == stripMRIPrefix(mri) ||
+		strings.ContainsFunc(ghost.Name, unicode.IsControl) {
+		log.Debug().Str("initiator", mri).Msg("A call's starter has no name on the bridge")
+		return ""
+	}
+	log.Debug().Str("initiator", mri).Str("name", ghost.Name).Msg("Call notice names its starter")
+	return ghost.Name
 }
 
 // moveCodeMeetings takes down the calls of this meeting shown by code, which
@@ -385,4 +436,5 @@ func (t *TeamsClient) leaveLiveCalls(ctx context.Context) {
 		}
 	}
 	t.liveCalls = nil
+	t.callStarters = nil
 }

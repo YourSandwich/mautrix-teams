@@ -619,11 +619,201 @@ func TestSharedFileLinkPartEscapesItsLink(t *testing.T) {
 
 func TestCallNoticeJoinLinkIsAnHTMLAttribute(t *testing.T) {
 	const join = `https://teams.microsoft.com/l/meetup-join/19%3ameeting@thread.v2/0?context=a\b&amp`
-	plain, formatted := formatCallNotice(&msteams.Message{MessageType: "ThreadActivity/CallStarted", Content: "<p>" + join + "</p>"})
+	plain, formatted := formatCallNotice(&msteams.Message{MessageType: "ThreadActivity/CallStarted", Content: "<p>" + join + "</p>"}, "")
 	if want := "📞 Call started - join: " + join; plain != want {
 		t.Errorf("plain %q, want %q", plain, want)
 	}
 	if want := `📞 Call started - <a href="https://teams.microsoft.com/l/meetup-join/19%3ameeting@thread.v2/0?context=a\b&amp;amp">Join in Teams</a>`; formatted != want {
 		t.Errorf("formatted %q, want %q", formatted, want)
+	}
+}
+
+const (
+	aliceMRI = "8:orgid:00000000-0000-0000-0000-00000000000a"
+	bobMRI   = "8:orgid:00000000-0000-0000-0000-00000000000b"
+	// Event/Call contents in the shape docs/openapi/teams-webclient.yaml EventCallContent records.
+	callStartXML = `<partlist alt =""></partlist><callEventType>callStarted</callEventType>` +
+		`<conversationStartTime>01/01/2026 12:00:00</conversationStartTime><callId>00000000-0000-4000-8000-0000000000d1</callId>`
+	callEndXML = `<ended/><partlist alt="" count="1"><part identity="` + bobMRI + `"><name>` + bobMRI + `</name>` +
+		`<displayName>Bob Example</displayName><duration>272</duration></part></partlist><callEventType>callEnded</callEventType>` +
+		`<conversationStartTime>01/01/2026 12:00:00</conversationStartTime><callId>00000000-0000-4000-8000-0000000000d1</callId>`
+)
+
+func newStarterTestClient(t *testing.T, ghosts map[string]string) (*TeamsClient, *bridgev2.Portal) {
+	t.Helper()
+	client, _ := newEmojiTestClient(t, "", "")
+	for mri, name := range ghosts {
+		if err := client.Main.br.DB.Ghost.Insert(context.Background(), &database.Ghost{ID: teamsid.MakeUserID(mri), Name: name}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	return client, &bridgev2.Portal{Portal: &database.Portal{MXID: "!chat:example.com"}}
+}
+
+func showLiveState(client *TeamsClient, roomID id.RoomID, meeting *msteams.LiveMeeting) {
+	log := zerolog.Nop()
+	client.liveCallsLock.Lock()
+	defer client.liveCallsLock.Unlock()
+	client.keepLiveMeeting(&log, roomID, &liveCall{meeting: meeting})
+}
+
+func liveNotice(ctx context.Context, t *testing.T, client *TeamsClient, portal *bridgev2.Portal, messageType, content string) string {
+	t.Helper()
+	out, err := client.convertLiveMessage(ctx, portal, nil, &msteams.Message{MessageType: messageType, ThreadID: "19:chat@thread.v2", Content: content})
+	if err != nil || len(out.Parts) != 1 {
+		t.Fatalf("converting a %s notice: %v", messageType, err)
+	}
+	return out.Parts[0].Content.Body
+}
+
+func TestCallNoticesNameTheStarterInBothOrders(t *testing.T) {
+	ctx := context.Background()
+	for _, tc := range []struct {
+		name                     string
+		liveFirst, liveEndsFirst bool
+		wantStart                string
+	}{
+		{"live state before the start notice, it ends before the end notice", true, true, "📞 Call started by Alice Example"},
+		{"live state before the start notice, it ends after the end notice", true, false, "📞 Call started by Alice Example"},
+		{"live state after the start notice", false, true, "📞 Call started"},
+	} {
+		client, portal := newStarterTestClient(t, map[string]string{aliceMRI: "Alice Example"})
+		live := &msteams.LiveMeeting{Initiator: aliceMRI}
+		if tc.liveFirst {
+			showLiveState(client, portal.MXID, live)
+		}
+		if got := liveNotice(ctx, t, client, portal, "Event/Call", callStartXML); got != tc.wantStart {
+			t.Errorf("%s: start notice %q, want %q", tc.name, got, tc.wantStart)
+		}
+		if !tc.liveFirst {
+			showLiveState(client, portal.MXID, live)
+		}
+		if got := liveNotice(ctx, t, client, portal, "ThreadActivity/CallRecordingFinished", ""); got != "📞 Call recording finished" {
+			t.Errorf("%s: recording notice %q", tc.name, got)
+		}
+		if tc.liveEndsFirst {
+			client.syncLiveMeeting(ctx, portal, nil)
+		}
+		if got := liveNotice(ctx, t, client, portal, "Event/Call", callEndXML); got != "📞 Call ended by Alice Example" {
+			t.Errorf("%s: end notice %q, want it named", tc.name, got)
+		}
+		if got := liveNotice(ctx, t, client, portal, "ThreadActivity/CallEnded", ""); got != "📞 Call ended" {
+			t.Errorf("%s: a second end notice %q, want today's text", tc.name, got)
+		}
+	}
+}
+
+func TestCallNoticeNamesNoStaleStarter(t *testing.T) {
+	ctx := context.Background()
+	client, portal := newStarterTestClient(t, map[string]string{aliceMRI: "Alice Example"})
+	showLiveState(client, portal.MXID, &msteams.LiveMeeting{Initiator: aliceMRI})
+	client.syncLiveMeeting(ctx, portal, nil)
+	// The first call's end notice never comes; the next call's live state is never seen.
+	if got := liveNotice(ctx, t, client, portal, "Event/Call", callStartXML); got != "📞 Call started" {
+		t.Errorf("next call's start notice %q", got)
+	}
+	if got := liveNotice(ctx, t, client, portal, "Event/Call", callEndXML); got != "📞 Call ended" {
+		t.Errorf("next call's end notice %q, want today's text", got)
+	}
+	showLiveState(client, portal.MXID, &msteams.LiveMeeting{Initiator: aliceMRI})
+	client.leaveLiveCalls(ctx)
+	if got := liveNotice(ctx, t, client, portal, "Event/Call", callEndXML); got != "📞 Call ended" {
+		t.Errorf("end notice after the login left its calls %q, want today's text", got)
+	}
+}
+
+func TestCallNoticeNamesOnlyTheInitiator(t *testing.T) {
+	ctx := context.Background()
+	for _, tc := range []struct {
+		name    string
+		ghosts  map[string]string
+		meeting *msteams.LiveMeeting
+	}{
+		{"an organizer and no initiator", map[string]string{bobMRI: "Bob Example"}, &msteams.LiveMeeting{OrganizerID: bobMRI, TenantID: "tenant"}},
+		{"an initiator without a ghost", map[string]string{bobMRI: "Bob Example"}, &msteams.LiveMeeting{Initiator: aliceMRI}},
+		{"an initiator whose ghost has no name", map[string]string{aliceMRI: ""}, &msteams.LiveMeeting{Initiator: aliceMRI}},
+		{"an initiator whose ghost is named after its id", map[string]string{aliceMRI: stripMRIPrefix(aliceMRI)}, &msteams.LiveMeeting{Initiator: aliceMRI}},
+		{"an initiator whose ghost name holds a line break", map[string]string{aliceMRI: "Alice\n📞 Call ended"}, &msteams.LiveMeeting{Initiator: aliceMRI}},
+	} {
+		client, portal := newStarterTestClient(t, tc.ghosts)
+		showLiveState(client, portal.MXID, tc.meeting)
+		if got := liveNotice(ctx, t, client, portal, "Event/Call", callStartXML); got != "📞 Call started" {
+			t.Errorf("%s: start notice %q, want today's text", tc.name, got)
+		}
+		if got := liveNotice(ctx, t, client, portal, "Event/Call", callEndXML); got != "📞 Call ended" {
+			t.Errorf("%s: end notice %q, want today's text", tc.name, got)
+		}
+	}
+}
+
+func TestCallNoticeEscapesTheStartersName(t *testing.T) {
+	const join = "https://teams.microsoft.com/l/meetup-join/19%3ameeting@thread.v2/0"
+	client, portal := newStarterTestClient(t, map[string]string{aliceMRI: `Alice <b>&"Co"`})
+	showLiveState(client, portal.MXID, &msteams.LiveMeeting{Initiator: aliceMRI})
+	out, err := client.convertLiveMessage(context.Background(), portal, nil, &msteams.Message{MessageType: "ThreadActivity/CallStarted", Content: "<p>" + join + "</p>"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	content := out.Parts[0].Content
+	if want := `📞 Call started by Alice <b>&"Co" - join: ` + join; content.Body != want {
+		t.Errorf("body %q, want %q", content.Body, want)
+	}
+	if want := `📞 Call started by Alice &lt;b&gt;&amp;&#34;Co&#34; - <a href="` + join + `">Join in Teams</a>`; content.FormattedBody != want {
+		t.Errorf("formatted %q, want %q", content.FormattedBody, want)
+	}
+}
+
+func TestBackfilledCallNoticesKeepTodaysText(t *testing.T) {
+	ctx := context.Background()
+	client, portal := newStarterTestClient(t, map[string]string{aliceMRI: "Alice Example"})
+	showLiveState(client, portal.MXID, &msteams.LiveMeeting{Initiator: aliceMRI})
+	for _, content := range []string{callStartXML, callEndXML} {
+		out, err := client.convertIncomingMessage(ctx, portal, nil, &msteams.Message{MessageType: "Event/Call", Content: content})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if got := out.Parts[0].Content.Body; strings.Contains(got, "Alice") {
+			t.Errorf("backfilled notice %q names the live call's starter", got)
+		}
+	}
+	if got := liveNotice(ctx, t, client, portal, "Event/Call", callEndXML); got != "📞 Call ended by Alice Example" {
+		t.Errorf("live end notice after the backfill %q, want it named", got)
+	}
+}
+
+func TestQueuedCallNoticesAndEditsNameTheStarter(t *testing.T) {
+	ctx := context.Background()
+	client, portal := newStarterTestClient(t, map[string]string{aliceMRI: "Alice Example"})
+	showLiveState(client, portal.MXID, &msteams.LiveMeeting{Initiator: aliceMRI})
+	started := &msteams.Message{ID: "1", ThreadID: "19:chat@thread.v2", MessageType: "Event/Call", Content: callStartXML}
+	queued := client.messageEvent(msteams.Event{Type: msteams.EventTypeCall, ThreadID: started.ThreadID, Message: started}, false)
+	out, err := queued.ConvertMessageFunc(ctx, portal, nil, queued.Data)
+	if err != nil || out.Parts[0].Content.Body != "📞 Call started by Alice Example" {
+		t.Errorf("queued start notice %+v (%v), want it named", out, err)
+	}
+	ended := &msteams.Message{ID: "1", ThreadID: started.ThreadID, MessageType: "Event/Call", Content: callEndXML}
+	edit := client.messageEvent(msteams.Event{Type: msteams.EventTypeEditMessage, ThreadID: ended.ThreadID, Message: ended}, false)
+	converted, err := edit.ConvertEditFunc(ctx, portal, nil, nil, edit.Data)
+	if err != nil || converted.AddedParts == nil || converted.AddedParts.Parts[0].Content.Body != "📞 Call ended by Alice Example" {
+		t.Errorf("queued edit into the end notice %+v (%v), want it named", converted, err)
+	}
+}
+
+func TestCallStarterIsLoggedAtDebugOnly(t *testing.T) {
+	for _, tc := range []struct {
+		level zerolog.Level
+		want  bool
+	}{{zerolog.InfoLevel, false}, {zerolog.DebugLevel, true}} {
+		var logged bytes.Buffer
+		ctx := zerolog.New(&logged).Level(tc.level).WithContext(context.Background())
+		client, portal := newStarterTestClient(t, map[string]string{aliceMRI: "Alice Example"})
+		showLiveState(client, portal.MXID, &msteams.LiveMeeting{Initiator: aliceMRI})
+		liveNotice(ctx, t, client, portal, "Event/Call", callStartXML)
+		liveNotice(ctx, t, client, portal, "Event/Call", callEndXML)
+		for _, needle := range []string{"00000000000a", "Alice Example"} {
+			if strings.Contains(logged.String(), needle) != tc.want {
+				t.Errorf("%s: %q in the log is %v, want %v: %s", tc.level, needle, !tc.want, tc.want, logged.String())
+			}
+		}
 	}
 }

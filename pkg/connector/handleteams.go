@@ -478,28 +478,51 @@ func isCallMessageType(t string) bool {
 	return false
 }
 
-func formatCallNotice(msg *msteams.Message) (string, string) {
-	if msg.CallLog != nil {
-		return formatCallLogNotice(msg.CallLog)
-	}
-	verb := "Call started"
+const (
+	callStartedVerb = "Call started"
+	callEndedVerb   = "Call ended"
+)
+
+func callNoticeVerb(msg *msteams.Message) string {
 	switch msg.MessageType {
 	case "ThreadActivity/CallEnded":
-		verb = "Call ended"
+		return callEndedVerb
 	case "ThreadActivity/CallRecordingFinished":
-		verb = "Call recording finished"
+		return "Call recording finished"
 	case "Event/Call", "RichText/Media_Call":
 		// Event/Call is emitted for both start and end; the end payload carries <ended/>.
 		if strings.Contains(msg.Content, "<ended/>") || strings.Contains(msg.Content, "callEnded") {
-			verb = "Call ended"
+			return callEndedVerb
 		}
+	}
+	return callStartedVerb
+}
+
+// formatCallNotice words a call message, naming starter after its verb when it isn't "".
+func formatCallNotice(msg *msteams.Message, starter string) (string, string) {
+	verb := callNoticeVerb(msg)
+	if starter != "" {
+		verb += " by " + starter
 	}
 	join := callJoinURL(msg.Content)
 	if join != "" {
 		return fmt.Sprintf("📞 %s - join: %s", verb, join),
-			`📞 ` + verb + ` - <a href="` + html.EscapeString(join) + `">Join in Teams</a>`
+			`📞 ` + html.EscapeString(verb) + ` - <a href="` + html.EscapeString(join) + `">Join in Teams</a>`
 	}
 	return "📞 " + verb, ""
+}
+
+func (t *TeamsClient) callNotice(plain, htmlBody string) *bridgev2.ConvertedMessage {
+	content := &event.MessageEventContent{MsgType: event.MsgNotice, Body: plain}
+	if htmlBody != "" && htmlBody != plain {
+		content.Format = event.FormatHTML
+		content.FormattedBody = htmlBody
+	}
+	content.Mentions = &event.Mentions{UserIDs: []id.UserID{t.UserLogin.UserMXID}}
+	return &bridgev2.ConvertedMessage{Parts: []*bridgev2.ConvertedMessagePart{{
+		Type:    event.EventMessage,
+		Content: content,
+	}}}
 }
 
 func formatCallLogNotice(cl *msteams.CallLog) (string, string) {
@@ -615,6 +638,10 @@ func (t *TeamsClient) queueTypingEvent(ev msteams.Event) {
 }
 
 func (t *TeamsClient) queueMessageEvent(ctx context.Context, ev msteams.Event, isDelete bool) {
+	t.Main.br.QueueRemoteEvent(t.UserLogin, t.messageEvent(ev, isDelete))
+}
+
+func (t *TeamsClient) messageEvent(ev msteams.Event, isDelete bool) *simplevent.Message[*msteams.Message] {
 	msg := ev.Message
 	evType := bridgev2.RemoteEventMessage
 	switch {
@@ -636,7 +663,7 @@ func (t *TeamsClient) queueMessageEvent(ctx context.Context, ev msteams.Event, i
 	if evType == bridgev2.RemoteEventEdit || evType == bridgev2.RemoteEventMessageRemove {
 		targetID = messageID
 	}
-	t.Main.br.QueueRemoteEvent(t.UserLogin, &simplevent.Message[*msteams.Message]{
+	return &simplevent.Message[*msteams.Message]{
 		EventMeta: simplevent.EventMeta{
 			Type:         evType,
 			PortalKey:    portalKey,
@@ -657,9 +684,24 @@ func (t *TeamsClient) queueMessageEvent(ctx context.Context, ev msteams.Event, i
 		Data:               msg,
 		ID:                 messageID,
 		TargetMessage:      targetID,
-		ConvertMessageFunc: t.convertIncomingMessage,
+		ConvertMessageFunc: t.convertLiveMessage,
 		ConvertEditFunc:    t.convertIncomingEdit,
-	})
+	}
+}
+
+// convertLiveMessage converts a message as it arrives, when the room's live call
+// state is that of the call a call notice reports; backfill converts without it.
+func (t *TeamsClient) convertLiveMessage(
+	ctx context.Context,
+	portal *bridgev2.Portal,
+	intent bridgev2.MatrixAPI,
+	data *msteams.Message,
+) (*bridgev2.ConvertedMessage, error) {
+	if data.CallLog != nil || !isCallMessageType(data.MessageType) {
+		return t.convertIncomingMessage(ctx, portal, intent, data)
+	}
+	starter := t.callStarterName(ctx, portal.MXID, callNoticeVerb(data))
+	return t.callNotice(formatCallNotice(data, starter)), nil
 }
 
 func (t *TeamsClient) convertIncomingEdit(
@@ -669,7 +711,7 @@ func (t *TeamsClient) convertIncomingEdit(
 	existing []*database.Message,
 	data *msteams.Message,
 ) (*bridgev2.ConvertedEdit, error) {
-	converted, err := t.convertIncomingMessage(ctx, portal, intent, data)
+	converted, err := t.convertLiveMessage(ctx, portal, intent, data)
 	if err != nil {
 		return nil, err
 	}
@@ -713,18 +755,11 @@ func (t *TeamsClient) convertIncomingMessage(
 	intent bridgev2.MatrixAPI,
 	data *msteams.Message,
 ) (*bridgev2.ConvertedMessage, error) {
-	if isCallMessageType(data.MessageType) || data.CallLog != nil {
-		plain, htmlBody := formatCallNotice(data)
-		content := &event.MessageEventContent{MsgType: event.MsgNotice, Body: plain}
-		if htmlBody != "" && htmlBody != plain {
-			content.Format = event.FormatHTML
-			content.FormattedBody = htmlBody
-		}
-		content.Mentions = &event.Mentions{UserIDs: []id.UserID{t.UserLogin.UserMXID}}
-		return &bridgev2.ConvertedMessage{Parts: []*bridgev2.ConvertedMessagePart{{
-			Type:    event.EventMessage,
-			Content: content,
-		}}}, nil
+	if data.CallLog != nil {
+		return t.callNotice(formatCallLogNotice(data.CallLog)), nil
+	}
+	if isCallMessageType(data.MessageType) {
+		return t.callNotice(formatCallNotice(data, "")), nil
 	}
 	content := t.withCustomEmojiPictures(ctx, msteams.ReplaceInlineEmojis(data.Content))
 	replyParent := msteams.ExtractReplyParent(content)

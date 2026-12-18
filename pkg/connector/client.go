@@ -60,6 +60,9 @@ type TeamsClient struct {
 
 	liveCallsLock sync.Mutex
 	liveCalls     map[id.RoomID]*liveCall
+	// The Teams user each room's live state named as its call's starter, kept
+	// for the call's end notice; guarded by liveCallsLock.
+	callStarters map[id.RoomID]string
 	// The IDs of calls Teams is transcribing, whose transcripts go to their
 	// rooms once they end.
 	transcribed sync.Map
