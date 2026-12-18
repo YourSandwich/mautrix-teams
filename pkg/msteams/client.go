@@ -209,6 +209,13 @@ func (c *Client) claimSent(clientMessageID string) bool {
 	return true
 }
 
+// unmarkSent drops a failed send's id, so a message carrying it is not taken for our own echo.
+func (c *Client) unmarkSent(clientMessageID string) {
+	c.sentMessagesLock.Lock()
+	defer c.sentMessagesLock.Unlock()
+	delete(c.sentMessages, clientMessageID)
+}
+
 func (c *Client) CachedDisplayName(mri string) string {
 	c.cachedNamesLock.RLock()
 	defer c.cachedNamesLock.RUnlock()

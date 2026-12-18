@@ -110,7 +110,6 @@ func (c *Client) SendMessage(ctx context.Context, threadID, content string, opts
 	if err := c.sendMarked(ctx, "POST", endpoint, &body, opts, &resp); err != nil {
 		return "", err
 	}
-	c.MarkSent(opts.ClientMessageID)
 	if sid := normaliseID(resp.OriginalArrivalTime); sid != "" {
 		return sid, nil
 	}
@@ -122,12 +121,17 @@ var lowerImportance = map[string]string{"urgent": "high", "high": ""}
 // sendMarked sends a message or edit. Teams refuses a mark the chat or tenant
 // doesn't allow, so a refused one goes out again with the next lower mark.
 func (c *Client) sendMarked(ctx context.Context, method, endpoint string, body *sendMessageRequest, opts SendOptions, out any) error {
+	// The Trouter echo of a message or edit can beat the answer, so its id is ours from before the request.
+	c.MarkSent(body.ClientMessageID)
 	err := c.doJSON(ctx, method, endpoint, AuthSkype, body, out)
 	for errors.Is(err, ErrForbidden) && opts.Importance != "" {
 		c.log.Info().Err(err).Str("importance", opts.Importance).Msg("Teams refused the message's importance, sending it with less")
 		opts.Importance = lowerImportance[opts.Importance]
 		body.Properties = buildProperties(opts)
 		err = c.doJSON(ctx, method, endpoint, AuthSkype, body, out)
+	}
+	if err != nil {
+		c.unmarkSent(body.ClientMessageID)
 	}
 	return err
 }
@@ -205,13 +209,7 @@ func (c *Client) EditMessage(ctx context.Context, threadID, messageID, newConten
 	}
 	endpoint := c.chatSvcBaseURL() + "/v1/users/ME/conversations/" + url.PathEscape(threadID) +
 		"/messages/" + url.PathEscape(messageID)
-	if err := c.sendMarked(ctx, "PUT", endpoint, &body, opts, nil); err != nil {
-		return err
-	}
-	// Claim the edit's clientmessageid so its Trouter echo (which now routes as
-	// an edit, not a reaction) doesn't bounce back as a redundant edit.
-	c.MarkSent(body.ClientMessageID)
-	return nil
+	return c.sendMarked(ctx, "PUT", endpoint, &body, opts, nil)
 }
 
 func (c *Client) DeleteMessage(ctx context.Context, threadID, messageID string) error {
