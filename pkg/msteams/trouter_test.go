@@ -925,6 +925,14 @@ func TestTrouterWaitStartsOverAfterARegisteredSessionsRenewalFails(t *testing.T)
 			t.Fatalf("no third registration before the test's deadline:\n%s", logged)
 		}
 	}
+	// The third session counts as up only once its pong is read; a reconnected session asks for a resync then.
+	select {
+	case <-c.resyncNeeded:
+	case <-done:
+		t.Fatalf("the Trouter loop ended before the third session came up:\n%s", logged)
+	case <-hang:
+		t.Fatalf("the third session did not come up before the test's deadline:\n%s", logged)
+	}
 	select {
 	case renewals <- time.Time{}:
 	case <-hang:
