@@ -68,10 +68,15 @@ func (tc *TeamsConnector) rtcTransport(ctx context.Context) (matrixrtc.Transport
 	if tc.transport.ServiceURL != "" {
 		return tc.transport, nil
 	}
-	transport, err := matrixrtc.DiscoverTransport(ctx, &http.Client{Timeout: 10 * time.Second}, tc.br.Matrix.ServerName())
+	bot, ok := tc.br.Bot.(*matrix.ASIntent)
+	if !ok {
+		return matrixrtc.Transport{}, errors.New("the bridge bot has no Matrix client to ask for a LiveKit transport")
+	}
+	transport, source, err := matrixrtc.FindTransport(ctx, bot.Matrix().Client, &http.Client{Timeout: 10 * time.Second}, tc.br.Matrix.ServerName())
 	if err != nil {
 		return transport, err
 	}
+	zerolog.Ctx(ctx).Debug().Str("source", source).Msg("Found the homeserver's LiveKit transport")
 	tc.transport = transport
 	return transport, nil
 }
