@@ -40,6 +40,27 @@ func isHTTPSURL(raw string) bool {
 	return err == nil && u.Scheme == "https" && u.Hostname() != ""
 }
 
+// httpsRedirectsOnly follows a redirect of the token post only to an https URL with a host. It replaces Go's own
+// policy, so it keeps that policy's limit of ten redirects.
+func httpsRedirectsOnly(req *http.Request, via []*http.Request) error {
+	if !isHTTPSURL(req.URL.String()) {
+		return fmt.Errorf("redirect: %w", ErrInsecureServiceURL)
+	}
+	if len(via) >= 10 {
+		return errors.New("stopped after 10 redirects")
+	}
+	return nil
+}
+
+// withoutURL drops the URL a *url.Error names, since the callers log it above debug, and keeps its cause.
+func withoutURL(err error) error {
+	var urlErr *url.Error
+	if errors.As(err, &urlErr) {
+		return fmt.Errorf("post sfu/get: %w", urlErr.Err)
+	}
+	return err
+}
+
 // LiveKitToken gets a LiveKit URL and token from the transport's
 // lk-jwt-service through the legacy /sfu/get route, whose participant
 // identity "<user>:<device>" is what Element Call matches legacy memberships
@@ -58,9 +79,11 @@ func LiveKitToken(ctx context.Context, client *http.Client, transport Transport,
 		return "", "", err
 	}
 	req.Header.Set("Content-Type", "application/json")
-	resp, err := client.Do(req)
+	tokenClient := *client
+	tokenClient.CheckRedirect = httpsRedirectsOnly
+	resp, err := tokenClient.Do(req)
 	if err != nil {
-		return "", "", err
+		return "", "", withoutURL(err)
 	}
 	defer resp.Body.Close()
 	if resp.StatusCode >= 400 {
