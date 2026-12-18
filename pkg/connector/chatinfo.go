@@ -135,19 +135,19 @@ func (t *TeamsClient) minimalChatInfo(portal *bridgev2.Portal, threadID string) 
 	case teamsid.IsGroupChat(threadID):
 		roomType = database.RoomTypeGroupDM
 	}
+	selfID := teamsid.MakeUserID(t.UserMRI)
 	return &bridgev2.ChatInfo{
 		Type: &roomType,
 		Members: &bridgev2.ChatMemberList{
 			IsFull: false,
-			Members: []bridgev2.ChatMember{{
-				EventSender: bridgev2.EventSender{
-					IsFromMe: true,
-					Sender:   teamsid.MakeUserID(t.UserMRI),
+			MemberMap: map[networkid.UserID]bridgev2.ChatMember{
+				selfID: {
+					EventSender:      bridgev2.EventSender{IsFromMe: true, Sender: selfID},
+					Membership:       event.MembershipJoin,
+					PowerLevel:       ptr.Ptr(50),
+					MemberEventExtra: dmInviteExtra(roomType),
 				},
-				Membership:       event.MembershipJoin,
-				PowerLevel:       ptr.Ptr(50),
-				MemberEventExtra: dmInviteExtra(roomType),
-			}},
+			},
 		},
 	}
 }
