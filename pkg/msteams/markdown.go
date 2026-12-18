@@ -16,6 +16,7 @@
 package msteams
 
 import (
+	"cmp"
 	htmlpkg "html"
 	"io"
 	"net/url"
@@ -461,7 +462,7 @@ var (
 
 // TeamsFormattingToMatrix moves a code block's language onto its <code> and
 // highlight and text colours onto data-mx attributes (font sizes have none),
-// and strips each link address the spec does not allow, keeping its text.
+// and keeps links and pictures to what the spec allows (keepSpecMarkup).
 func TeamsFormattingToMatrix(in string) string {
 	out := teamsCodeOpenPattern.ReplaceAllStringFunc(in, func(open string) string {
 		class := firstSubmatch(classAttrPattern, teamsCodeOpenPattern.FindStringSubmatch(open)[1])
@@ -489,7 +490,7 @@ func TeamsFormattingToMatrix(in string) string {
 		}
 		return "<span" + attrs + ">"
 	})
-	return keepSpecLinks(out)
+	return keepSpecMarkup(out)
 }
 
 // specLinkSchemes are the a[href] schemes the client-server spec v1.20 allows
@@ -502,13 +503,21 @@ func specLink(href string) bool {
 	return err == nil && slices.Contains(specLinkSchemes, u.Scheme)
 }
 
-// keepSpecLinks turns each <a> carrying an href the spec does not allow into a
-// bare <a>, keeping its text, and passes every other byte as it came. Raw-text
-// elements are read as markup, so no link hides in one.
-func keepSpecLinks(in string) string {
+// hrefAttrPattern and srcAttrPattern find where such an attribute may start in a raw tag. A match inside a quoted
+// value can only count one too many, which drops attributes or a picture, never lets a second one through.
+var (
+	hrefAttrPattern = regexp.MustCompile(`(?i)[\s"'/]href\s*=`)
+	srcAttrPattern  = regexp.MustCompile(`(?i)[\s"'/]src\s*=`)
+)
+
+// keepSpecMarkup passes every byte as it came except links and pictures the spec does not allow: such an <a> goes
+// bare, keeping its text, and an <img> off mxc becomes a link to its source or its alt text. Raw-text elements are
+// read as markup, so nothing hides in one.
+func keepSpecMarkup(in string) string {
 	tok := html.NewTokenizer(strings.NewReader(in))
 	var out strings.Builder
 	out.Grow(len(in))
+	inLink := 0
 	for {
 		tt := tok.Next()
 		switch tt {
@@ -518,10 +527,21 @@ func keepSpecLinks(in string) string {
 		case html.StartTagToken, html.SelfClosingTagToken:
 			raw := string(tok.Raw()) // TagName and TagAttr rewrite the buffer Raw points into.
 			tok.NextIsNotRawText()
-			if name, hasAttr := tok.TagName(); string(name) == "a" && hasAttr {
-				raw = specLinkTag(raw, tok)
+			switch name, hasAttr := tok.TagName(); string(name) {
+			case "a":
+				inLink++
+				if hasAttr {
+					raw = specLinkTag(raw, tok)
+				}
+			case "img":
+				raw = specPictureTag(raw, tok, hasAttr, inLink > 0)
 			}
 			out.WriteString(raw)
+		case html.EndTagToken:
+			out.Write(tok.Raw())
+			if name, _ := tok.TagName(); string(name) == "a" && inLink > 0 {
+				inLink--
+			}
 		default:
 			out.Write(tok.Raw())
 		}
@@ -541,12 +561,39 @@ func specLinkTag(raw string, tok *html.Tokenizer) string {
 		if !specLink(href) {
 			return "<a>"
 		}
-		if strings.Count(strings.ToLower(raw), "href") > 1 {
+		if len(hrefAttrPattern.FindAllStringIndex(raw, 2)) > 1 {
 			return `<a href="` + htmlpkg.EscapeString(href) + `">`
 		}
 		return raw
 	}
 	return raw
+}
+
+// specPictureTag is the tokenizer's current <img> as it may reach Matrix, which shows pictures only from mxc (spec
+// v1.20): kept on one mxc source; else a link to a source specLink allows, its alt text (or "image") as the text,
+// and the alt text alone for any other source. Inside a link it is only text, as links do not nest.
+func specPictureTag(raw string, tok *html.Tokenizer, hasAttr, inLink bool) string {
+	var src, alt string
+	for more := hasAttr; more; {
+		var key, val []byte
+		key, val, more = tok.TagAttr()
+		switch string(key) {
+		case "src":
+			src = string(val)
+		case "alt":
+			alt = string(val)
+		}
+	}
+	if u, err := url.Parse(src); err == nil && u.Scheme == "mxc" && len(srcAttrPattern.FindAllStringIndex(raw, 2)) == 1 {
+		return raw
+	}
+	switch {
+	case inLink:
+		return htmlpkg.EscapeString(cmp.Or(alt, "image"))
+	case !specLink(src):
+		return htmlpkg.EscapeString(alt)
+	}
+	return `<a href="` + htmlpkg.EscapeString(src) + `">` + htmlpkg.EscapeString(cmp.Or(alt, "image")) + `</a>`
 }
 
 var (
