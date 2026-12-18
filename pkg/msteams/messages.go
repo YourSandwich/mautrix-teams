@@ -786,12 +786,24 @@ func readAtMost(body io.Reader, limit int64) ([]byte, error) {
 const maxCustomEmojiSize = 1 << 20
 
 // FetchCustomEmoji fetches the picture of an organisation's own emoji from src, the address its message gives, when
-// that names the same object on a Teams media host, else from this login's regional media service.
+// that names the same object on a Teams media host, else, or when that fails, from this login's regional media service.
 func (c *Client) FetchCustomEmoji(ctx context.Context, objectID, src string) ([]byte, string, error) {
 	if !IsCustomEmojiID(objectID) {
 		return nil, "", fmt.Errorf("%w: %q", ErrCustomEmojiID, objectID)
 	}
-	address := c.customEmojiURL(objectID, src)
+	address, regional := c.customEmojiURL(objectID, src), c.regionalCustomEmojiURL(objectID)
+	data, mimeType, err := c.fetchCustomEmoji(ctx, address)
+	if err == nil || address == regional || ctx.Err() != nil {
+		return data, mimeType, err
+	}
+	data, mimeType, regionalErr := c.fetchCustomEmoji(ctx, regional)
+	if regionalErr != nil {
+		return nil, "", fmt.Errorf("%w; then the regional address: %w", err, regionalErr)
+	}
+	return data, mimeType, nil
+}
+
+func (c *Client) fetchCustomEmoji(ctx context.Context, address string) ([]byte, string, error) {
 	var data []byte
 	err := c.withSkypeRetry(ctx, func(skype string) error {
 		var err error
@@ -812,11 +824,18 @@ func (c *Client) FetchCustomEmoji(ctx context.Context, objectID, src string) ([]
 	}
 }
 
+// customEmojiURL rebuilds src only when its path is exactly this object's view: the picture is kept bridge-wide under
+// objectID, so a dot segment, an escape or a slash in the view must never let a message name another object.
 func (c *Client) customEmojiURL(objectID, src string) string {
-	if u, err := url.Parse(src); err == nil && u.Scheme == "https" && u.User == nil && hasAMSHostSuffix(u.Hostname()) &&
-		strings.HasPrefix(u.EscapedPath(), "/v1/objects/"+objectID+"/views/") {
-		return src
+	if u, err := url.Parse(src); err == nil && u.Scheme == "https" && u.User == nil && u.RawQuery == "" && hasAMSHostSuffix(u.Hostname()) {
+		if view, ok := strings.CutPrefix(u.EscapedPath(), "/v1/objects/"+objectID+"/views/"); ok && isCustomEmojiView(view) {
+			return "https://" + u.Host + "/v1/objects/" + objectID + "/views/" + view
+		}
 	}
+	return c.regionalCustomEmojiURL(objectID)
+}
+
+func (c *Client) regionalCustomEmojiURL(objectID string) string {
 	if pattern := c.cfg.Endpoints.CustomEmojiURL; pattern != "" {
 		return strings.ReplaceAll(pattern, "<id>", objectID)
 	}
@@ -829,6 +848,18 @@ func IsCustomEmojiID(objectID string) bool {
 	}
 	for _, c := range []byte(objectID) {
 		if !(c == '-' || c >= '0' && c <= '9' || c >= 'A' && c <= 'Z' || c >= 'a' && c <= 'z') {
+			return false
+		}
+	}
+	return true
+}
+
+func isCustomEmojiView(view string) bool {
+	if view == "" || len(view) > 64 {
+		return false
+	}
+	for _, c := range []byte(view) {
+		if !(c == '_' || c >= '0' && c <= '9' || c >= 'A' && c <= 'Z' || c >= 'a' && c <= 'z') {
 			return false
 		}
 	}

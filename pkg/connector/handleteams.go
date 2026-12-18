@@ -154,18 +154,33 @@ func customEmojiPictureKey(objectID string) database.Key {
 	return database.Key("custom_emoji_picture:" + objectID)
 }
 
+// customEmojiFetches lets one caller at a time fetch an emoji's picture and remembers the ids whose fetch failed, so
+// messages do not each wait on a media service that just failed. The memory is dropped whole once it holds
+// maxFailedCustomEmoji ids or is customEmojiFailureMemory old: no input grows it or keeps a picture away for longer.
 type customEmojiFetches struct {
-	lock     sync.Mutex
-	inFlight map[string]chan struct{}
-	failed   map[string]bool
+	lock        sync.Mutex
+	inFlight    map[string]chan struct{}
+	failed      map[string]bool
+	failedSince time.Time
+	now         func() time.Time // nil is time.Now
 }
 
-const maxFailedCustomEmoji = 1024
+const (
+	maxFailedCustomEmoji     = 1024
+	customEmojiFailureMemory = 10 * time.Minute
+)
+
+func (f *customEmojiFetches) clock() time.Time {
+	if f.now == nil {
+		return time.Now()
+	}
+	return f.now()
+}
 
 func (f *customEmojiFetches) begin(objectID string) (fetch bool, wait <-chan struct{}) {
 	f.lock.Lock()
 	defer f.lock.Unlock()
-	if f.failed[objectID] {
+	if f.failed[objectID] && f.clock().Sub(f.failedSince) < customEmojiFailureMemory {
 		return false, nil
 	}
 	if done, ok := f.inFlight[objectID]; ok {
@@ -182,8 +197,8 @@ func (f *customEmojiFetches) end(objectID string, failed bool) {
 	f.lock.Lock()
 	defer f.lock.Unlock()
 	if failed {
-		if f.failed == nil || len(f.failed) >= maxFailedCustomEmoji {
-			f.failed = map[string]bool{}
+		if now := f.clock(); f.failed == nil || len(f.failed) >= maxFailedCustomEmoji || now.Sub(f.failedSince) >= customEmojiFailureMemory {
+			f.failed, f.failedSince = map[string]bool{}, now
 		}
 		f.failed[objectID] = true
 	}
