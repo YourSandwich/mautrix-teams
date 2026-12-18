@@ -678,6 +678,16 @@ func TestTrouterSessionThatNeverRegisteredDoesNotStayUp(t *testing.T) {
 	}
 }
 
+// beforeDeadline fires at nine tenths of go test's -timeout, so a hang fails its test by name instead of ending the
+// package; never with no deadline.
+func beforeDeadline(t *testing.T) <-chan time.Time {
+	deadline, ok := t.Deadline()
+	if !ok {
+		return nil
+	}
+	return time.After(time.Until(deadline) * 9 / 10)
+}
+
 // syncBuffer is a log the client's goroutines write while the test may read it.
 type syncBuffer struct {
 	mu  sync.Mutex
@@ -717,6 +727,7 @@ func TestTrouterRenewalFailingOnceGivesOneNewSessionAndOneResync(t *testing.T) {
 		c.runTrouter(conn, info, "endpoint")
 		close(done)
 	}()
+	hang := beforeDeadline(t)
 	registration := func(want int) {
 		t.Helper()
 		select {
@@ -726,19 +737,31 @@ func TestTrouterRenewalFailingOnceGivesOneNewSessionAndOneResync(t *testing.T) {
 			}
 		case <-done:
 			t.Fatalf("the Trouter loop ended before registration %d:\n%s", want, logged)
+		case <-hang:
+			t.Fatalf("no registration %d before the test's deadline:\n%s", want, logged)
 		}
 	}
 	registration(0)
-	renewals <- time.Time{}
+	select {
+	case renewals <- time.Time{}:
+	case <-hang:
+		t.Fatalf("the renewal never asked for its tick:\n%s", logged)
+	}
 	registration(1)
 	registration(2)
 	select {
 	case <-c.resyncNeeded:
 	case <-done:
 		t.Fatalf("the Trouter loop ended before the resync:\n%s", logged)
+	case <-hang:
+		t.Fatalf("no resync before the test's deadline:\n%s", logged)
 	}
 	c.stopCancel()
-	<-done
+	select {
+	case <-done:
+	case <-hang:
+		t.Fatalf("the Trouter loop did not end when stopped:\n%s", logged)
+	}
 	if n := f.nSocket.Load(); n != 2 || len(c.resyncNeeded) != 0 || !slices.Equal(*waits, []time.Duration{5 * time.Second}) {
 		t.Errorf("%d sockets, %d more resyncs, waits %v; want the failed renewal to end its session, one new session and one resync",
 			n, len(c.resyncNeeded), *waits)
