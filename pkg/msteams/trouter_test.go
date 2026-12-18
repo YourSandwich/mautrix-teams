@@ -811,3 +811,48 @@ func TestTrouterRegistrarAnswering3xxIsARefusal(t *testing.T) {
 		t.Errorf("a registrar answering 300: %v, want a refusal with its status", err)
 	}
 }
+
+func TestTrouterOnlyTheMessagingAppsFailureFailsTheRegistration(t *testing.T) {
+	for _, tc := range []struct {
+		name, refused string
+		drop, failed  bool
+	}{
+		{"a calling app refused", "SkypeSpacesCallAgent", false, false},
+		{"a calling app's connection dropped", "NextGenCalling", true, false},
+		{"the messaging app refused", "TeamsCDLWebWorker", false, true},
+		{"the messaging app's connection dropped", "TeamsCDLWebWorker", true, true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			registrar := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				var body struct {
+					ClientDescription struct {
+						AppID string `json:"appId"`
+					} `json:"clientDescription"`
+				}
+				_ = json.NewDecoder(r.Body).Decode(&body)
+				hj, canDrop := w.(http.Hijacker)
+				switch {
+				case body.ClientDescription.AppID != tc.refused:
+					w.WriteHeader(http.StatusOK)
+				case tc.drop && canDrop:
+					if conn, _, err := hj.Hijack(); err == nil {
+						_ = conn.Close()
+					}
+				default:
+					w.WriteHeader(http.StatusForbidden)
+				}
+			}))
+			t.Cleanup(registrar.Close)
+			authz := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+				http.Error(w, "unused", http.StatusServiceUnavailable)
+			}))
+			t.Cleanup(authz.Close)
+			c := newTestClient(t)
+			c.registrarURLForTest, c.authzURLForTest = registrar.URL+"/registrar", authz.URL
+			err := c.trouterRegisterTransports(context.Background(), "https://trouter.example.invalid/surl/", "endpoint")
+			if (err != nil) != tc.failed {
+				t.Errorf("registration error %v; want failed=%v", err, tc.failed)
+			}
+		})
+	}
+}

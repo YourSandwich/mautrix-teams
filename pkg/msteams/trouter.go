@@ -1342,6 +1342,11 @@ func (c *Client) trouterRegisterTransports(ctx context.Context, surl, endpoint s
 	}
 	registrar = firstNonEmpty(c.registrarURLForTest, registrar)
 	var firstErr error
+	fail := func(app registration, err error) {
+		if firstErr == nil && app.appID == messagingAppID {
+			firstErr = err
+		}
+	}
 	for _, app := range apps {
 		description := map[string]any{
 			"appId":             app.appID,
@@ -1369,9 +1374,7 @@ func (c *Client) trouterRegisterTransports(ctx context.Context, surl, endpoint s
 		raw, _ := json.Marshal(body)
 		req, err := http.NewRequestWithContext(ctx, "POST", registrar, bytes.NewReader(raw))
 		if err != nil {
-			if firstErr == nil {
-				firstErr = err
-			}
+			fail(app, err)
 			continue
 		}
 		req.Header.Set("Content-Type", "application/json")
@@ -1385,9 +1388,7 @@ func (c *Client) trouterRegisterTransports(ctx context.Context, surl, endpoint s
 		resp, err := c.http.Do(req)
 		if err != nil {
 			c.log.Warn().Err(err).Str("app", app.appID).Msg("Trouter registrar request failed")
-			if firstErr == nil {
-				firstErr = err
-			}
+			fail(app, err)
 			continue
 		}
 		drained, _ := io.ReadAll(io.LimitReader(resp.Body, maxLoggedBodyBytes))
@@ -1395,13 +1396,15 @@ func (c *Client) trouterRegisterTransports(ctx context.Context, surl, endpoint s
 		if resp.StatusCode < 200 || resp.StatusCode >= 300 {
 			c.log.Warn().Int("status", resp.StatusCode).Str("app", app.appID).Msg("Trouter registrar non-2xx")
 			c.log.Debug().Str("app", app.appID).Str("body", loggableBody(drained)).Msg("Trouter registrar non-2xx body")
-			if firstErr == nil {
-				firstErr = &registrarStatusError{app: app.appID, status: resp.StatusCode}
-			}
+			fail(app, &registrarStatusError{app: app.appID, status: resp.StatusCode})
 		}
 	}
 	return firstErr
 }
+
+// messagingAppID is the registrar app that carries chat events. Only its failure fails a registration: a calling
+// app's refusal is logged and tried again at the next one.
+const messagingAppID = "TeamsCDLWebWorker"
 
 // maxLoggedBodyBytes caps the part of an error answer's body a debug line shows.
 const maxLoggedBodyBytes = 512
