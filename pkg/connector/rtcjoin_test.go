@@ -16,10 +16,13 @@
 package connector
 
 import (
+	"bytes"
 	"context"
 	"slices"
+	"strings"
 	"testing"
 
+	"github.com/rs/zerolog"
 	"maunium.net/go/mautrix/id"
 
 	"go.mau.fi/mautrix-teams/pkg/msteams"
@@ -110,6 +113,29 @@ func TestLiveMeetingRoom(t *testing.T) {
 	}
 	if got := tc.liveMeetingRoom("1"); got != "" {
 		t.Errorf("unknown meeting: %q", got)
+	}
+}
+
+func TestLiveMeetingInitiatorIsLoggedAtDebugOnly(t *testing.T) {
+	const alice = "8:orgid:00000000-0000-0000-0000-00000000000a"
+	for _, tc := range []struct {
+		level  zerolog.Level
+		wantID bool
+	}{{zerolog.InfoLevel, false}, {zerolog.DebugLevel, true}} {
+		var out bytes.Buffer
+		log := zerolog.New(&out).Level(tc.level)
+		client := &TeamsClient{}
+		call := &liveCall{meeting: &msteams.LiveMeeting{Initiator: alice}}
+		client.keepLiveMeeting(&log, "!chat", call)
+		if client.liveCalls["!chat"] != call {
+			t.Errorf("%s: the call is not kept for its room", tc.level)
+		}
+		if !strings.Contains(out.String(), "Teams meeting is live") {
+			t.Errorf("%s: no line says the meeting is live: %s", tc.level, out.String())
+		}
+		if strings.Contains(out.String(), "00000000000a") != tc.wantID {
+			t.Errorf("%s: the initiator's id in the log is %v, want %v: %s", tc.level, !tc.wantID, tc.wantID, out.String())
+		}
 	}
 }
 

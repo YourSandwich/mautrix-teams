@@ -168,13 +168,19 @@ func (t *TeamsClient) syncLiveMeeting(ctx context.Context, portal *bridgev2.Port
 			log.Err(err).Msg("Failed to show a running Teams meeting as a call")
 			return
 		}
-		if t.liveCalls == nil {
-			t.liveCalls = map[id.RoomID]*liveCall{}
-		}
-		t.liveCalls[portal.MXID] = call
-		log.Info().Str("initiator", live.Initiator).Msg("Teams meeting is live")
+		t.keepLiveMeeting(&log, portal.MXID, call)
 		t.moveCodeMeetings(ctx, live.MeetingCode, portal.MXID)
 	}
+}
+
+// keepLiveMeeting stores the call shown for a live meeting. The caller holds liveCallsLock.
+func (t *TeamsClient) keepLiveMeeting(log *zerolog.Logger, roomID id.RoomID, call *liveCall) {
+	if t.liveCalls == nil {
+		t.liveCalls = map[id.RoomID]*liveCall{}
+	}
+	t.liveCalls[roomID] = call
+	log.Info().Msg("Teams meeting is live")
+	log.Debug().Str("initiator", call.meeting.Initiator).Msg("Live Teams meeting's initiator")
 }
 
 // moveCodeMeetings takes down the calls of this meeting shown by code, which
