@@ -28,10 +28,9 @@ type UserLoginMetadata struct {
 	SkypeToken   string `json:"skype_token"`
 	AuthToken    string `json:"auth_token"`
 	RefreshToken string `json:"refresh_token,omitempty"`
-	// ChatSvcBase is the tenant-pinned chat-service URL learned from the
-	// authz regionGtms response at login time. Varies per tenant region
-	// (e.g. Austria: https://at.ng.msg.teams.microsoft.com). Empty falls
-	// back to the bridge-wide endpoints.chat_svc config value.
+	// ChatSvcBase pins the tenant's chat-service URL from the authz regionGtms
+	// response (e.g. Austria: https://at.ng.msg.teams.microsoft.com). Empty
+	// starts on msteams.DefaultChatSvcBase until authz names the tenant's.
 	ChatSvcBase string `json:"chat_svc_base,omitempty"`
 	// TenantName is the organisation display name pulled from the
 	// middle-tier (e.g. "Example Org, LLC"). Used as the label for the

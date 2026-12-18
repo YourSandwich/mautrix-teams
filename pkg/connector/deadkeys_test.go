@@ -25,9 +25,10 @@ import (
 
 // deadKeys are network config keys no code ever read; configs written before
 // they left still carry them, beside a key that is read.
-var deadKeys = []string{"backfill", "endpoints"}
+var deadKeys = []string{"mute_chats_by_default", "backfill", "endpoints"}
 
 const configWithDeadKeys = `
+mark_deleted_as_edit: true
 mute_chats_by_default: true
 backfill:
     conversation_count: 20
@@ -66,7 +67,7 @@ func TestExampleConfigPromisesNoDeadKeys(t *testing.T) {
 }
 
 func TestConfigWithDeadKeysStillLoads(t *testing.T) {
-	if cfg := loadConfig(t, configWithDeadKeys); !cfg.MuteChatsByDefault {
+	if cfg := loadConfig(t, configWithDeadKeys); !cfg.MarkDeletedAsEdit {
 		t.Error("a key beside the dead ones was lost")
 	}
 }
@@ -87,7 +88,7 @@ func TestConfigUpgradeDropsDeadKeys(t *testing.T) {
 	if err := yaml.Unmarshal(out, &cfg); err != nil {
 		t.Fatal(err)
 	}
-	if !cfg.MuteChatsByDefault {
-		t.Error("the upgrade lost mute_chats_by_default")
+	if !cfg.MarkDeletedAsEdit {
+		t.Error("the upgrade lost mark_deleted_as_edit")
 	}
 }

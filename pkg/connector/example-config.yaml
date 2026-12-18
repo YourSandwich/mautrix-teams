@@ -11,9 +11,6 @@ displayname_template: '{{or .DisplayName .Email .MRI}}'
 #  .Topic - The chat topic
 chat_name_template: '{{if .Topic}}{{.Topic}}{{else}}Teams chat{{end}}'
 
-# Mute chat portals by default.
-mute_chats_by_default: false
-
 # When Teams deletes a message, redact the Matrix counterpart by default. Set
 # this to true to instead replace the content with "(deleted)" and keep the
 # event in the room. Matrix→Teams deletions are always permanent.

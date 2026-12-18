@@ -35,8 +35,6 @@ type Config struct {
 	DisplaynameTemplate string `yaml:"displayname_template"`
 	ChatNameTemplate    string `yaml:"chat_name_template"`
 
-	MuteChatsByDefault bool `yaml:"mute_chats_by_default"`
-
 	// Sync* knobs control which Teams thread classes the bridge enumerates on
 	// startup. Threads excluded here can still materialise on demand when an
 	// incoming message creates the portal. SyncMeetingChats defaults to true
@@ -181,7 +179,6 @@ func (tc *TeamsConnector) GetConfig() (example string, data any, upgrader up.Upg
 func upgradeConfig(helper up.Helper) {
 	helper.Copy(up.Str, "displayname_template")
 	helper.Copy(up.Str, "chat_name_template")
-	helper.Copy(up.Bool, "mute_chats_by_default")
 	helper.Copy(up.Bool, "mark_deleted_as_edit")
 	helper.Copy(up.Bool, "sync_meeting_chats")
 	helper.Copy(up.Bool, "sync_system_threads")
