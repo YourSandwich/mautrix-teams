@@ -204,15 +204,15 @@ func (tc *TeamsConnector) currentNetworkIcon() id.ContentURIString {
 }
 
 // iconCacheFile pins the uploaded mxc URI so restarts don't re-upload the
-// avatar. CWD survives the systemd unit's PrivateTmp; UserCacheDir doesn't.
+// avatar. 
 func (tc *TeamsConnector) iconCacheFile() string {
 	sum := sha256.Sum256(teamsLogoPNG)
 	name := "mautrix-teams.icon." + hex.EncodeToString(sum[:6])
-	if cwd, err := os.Getwd(); err == nil && cwd != "" {
-		return filepath.Join(cwd, name)
-	}
 	if dir, err := os.UserCacheDir(); err == nil && dir != "" {
 		return filepath.Join(dir, name)
+	}
+	if cwd, err := os.Getwd(); err == nil && cwd != "" {
+		return filepath.Join(cwd, name)
 	}
 	return filepath.Join(os.TempDir(), name)
 }
@@ -235,7 +235,9 @@ func (tc *TeamsConnector) uploadNetworkIcon(ctx context.Context) {
 		return
 	}
 	tc.networkIcon.Store(&mxc)
-	_ = os.WriteFile(cache, []byte(mxc), 0o644)
+	if err := os.WriteFile(cache, []byte(mxc), 0o644); err != nil {
+		log.Warn().Err(err).Str("path", cache).Msg("Failed to write icon cache")
+	}
 	log.Info().Str("mxc", string(mxc)).Msg("Network icon uploaded")
 	if err := tc.br.Bot.SetAvatarURL(ctx, mxc); err != nil {
 		log.Warn().Err(err).Msg("Failed to set bot avatar")
