@@ -19,20 +19,35 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"net/http"
+	"net/url"
 	"strings"
 
 	"maunium.net/go/mautrix"
 	"maunium.net/go/mautrix/id"
 )
 
+// ErrInsecureServiceURL refuses to send the login's OpenID token to a service URL that is not an absolute https URL
+// with a host. It never carries the URL.
+var ErrInsecureServiceURL = errors.New("the LiveKit service URL is not an absolute https URL with a host")
+
+// isHTTPSURL reports whether raw is an absolute https URL with a host; url.Parse lowercases the scheme.
+func isHTTPSURL(raw string) bool {
+	u, err := url.Parse(raw)
+	return err == nil && u.Scheme == "https" && u.Hostname() != ""
+}
+
 // LiveKitToken gets a LiveKit URL and token from the transport's
 // lk-jwt-service through the legacy /sfu/get route, whose participant
 // identity "<user>:<device>" is what Element Call matches legacy memberships
 // against.
 func LiveKitToken(ctx context.Context, client *http.Client, transport Transport, roomID id.RoomID, deviceID string, openID *mautrix.RespOpenIDToken) (url, token string, err error) {
+	if !isHTTPSURL(transport.ServiceURL) {
+		return "", "", ErrInsecureServiceURL
+	}
 	body, err := json.Marshal(map[string]any{"room": roomID, "openid_token": openID, "device_id": deviceID})
 	if err != nil {
 		return "", "", err

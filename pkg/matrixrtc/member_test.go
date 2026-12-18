@@ -169,7 +169,7 @@ func TestJoinWithoutDelayedEvents(t *testing.T) {
 
 func TestLiveKitToken(t *testing.T) {
 	var got map[string]any
-	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+	srv := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if r.Method != http.MethodPost || r.URL.Path != "/livekit/jwt/sfu/get" {
 			t.Errorf("unexpected %s %s", r.Method, r.URL.Path)
 		}
