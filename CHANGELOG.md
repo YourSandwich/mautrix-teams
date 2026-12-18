@@ -208,6 +208,12 @@ Versioning](https://semver.org/spec/v2.0.0.html).
 - A shared file's link and a call notice's join link are escaped in the
   formatted message, and a shared file's link becomes a link only when it is a
   web address; other addresses show as text.
+- pion/dtls `v3.1.14` fixes six published advisories in the DTLS handshake of
+  direct one-to-one calls and of the Element Call media connection, code the
+  bridge does reach: a peer could impersonate another through signature scheme
+  confusion, grow the handshake cache without bound, or cost CPU with an
+  oversized RSA key or a repeated client certificate check. Two more concern
+  session resumption, which the bridge doesn't turn on.
 
 ### Known limits
 
