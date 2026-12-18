@@ -30,8 +30,7 @@ import (
 
 const chatFilesFolder = "Microsoft Teams Chat Files"
 
-// ChatFile is a file posted as a file card: in the sender's OneDrive, shared
-// with a chat's members, or in a channel's folder of its team's SharePoint site.
+// ChatFile is a file posted as a file card, from the sender's OneDrive in chats or a channel's SharePoint folder.
 type ChatFile struct {
 	Name     string
 	WebURL   string
@@ -40,8 +39,7 @@ type ChatFile struct {
 	UniqueID string
 	ShareURL string
 	ShareID  string
-	// InChannel is set for files in a channel's folder, which every channel
-	// member can open without a share of their own.
+	// InChannel files sit in the channel's folder, which every member can open without a share.
 	InChannel bool
 }
 
@@ -92,9 +90,7 @@ func (c *Client) UploadChatFile(ctx context.Context, threadID, name string, data
 	type recipient struct {
 		ObjectID string `json:"objectId"`
 	}
-	// Members sign in to open the file and hear of it from the message, not
-	// by mail. Without the Prefer header below SharePoint refuses both flags
-	// false, their default; send them anyway so the request stands on its own.
+	// Signed-in members and no invitation mail; SharePoint refuses both flags false unless the Prefer header is sent.
 	invite := struct {
 		Recipients     []recipient `json:"recipients"`
 		Roles          []string    `json:"roles"`
@@ -123,8 +119,7 @@ func (c *Client) UploadChatFile(ctx context.Context, threadID, name string, data
 	if err != nil {
 		return nil, err
 	}
-	// As the web client asks. SharePoint then accepts the invite without the
-	// flags and returns the sharing link for the file card.
+	// The web client's header; with it SharePoint also answers with the file card's sharing link.
 	req.Header.Set("Prefer", "ReturnSpecificErrorCode,getDefaultLink")
 	if err := c.doBearerJSON(req, &granted); err != nil {
 		return nil, fmt.Errorf("share: %w", err)
@@ -138,9 +133,7 @@ func (c *Client) UploadChatFile(ctx context.Context, threadID, name string, data
 	return file, nil
 }
 
-// UploadChannelFile stores a file in a channel's folder of its team's
-// SharePoint site, as Teams does before posting a file card to a channel.
-// The channel's members can already read the folder, so nothing is shared.
+// UploadChannelFile stores a file in a channel's SharePoint folder, which the channel's members can already read.
 func (c *Client) UploadChannelFile(ctx context.Context, groupID, channelID, name string, data []byte) (*ChatFile, error) {
 	if groupID == "" {
 		return nil, errors.New("the channel's team has no group id")
@@ -298,8 +291,7 @@ func fileCardsJSON(files []ChatFile) string {
 	cards := make([]map[string]any, len(files))
 	for i, f := range files {
 		ext := strings.TrimPrefix(strings.ToLower(path.Ext(f.Name)), ".")
-		// Channel files keep the team's permissions; the web client posts them
-		// with service "teams" and neither a scope nor a share.
+		// Channel files keep the team's permissions: the web client posts them as service "teams" with no scope or share.
 		var scope, shareURL, shareID any = "SpecificPeople", f.ShareURL, f.ShareID
 		service := "p2p"
 		if f.InChannel {

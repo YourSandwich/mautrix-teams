@@ -36,8 +36,7 @@ func HTMLToMatrix(body string) (plain, htmlOut string) {
 
 type AMSAttachment struct {
 	URL string
-	// OriginalURL is tried before URL for images pasted into a message, whose src
-	// points at a reduced JPEG; empty for other attachments.
+	// OriginalURL is a pasted image's full-size view, tried before URL; empty for other attachments.
 	OriginalURL string
 	AltText     string
 	IsImage     bool
@@ -88,10 +87,8 @@ var (
 	codeBlockPara   = regexp.MustCompile(`(?is)<p\b[^>]*itemtype=["']http://schema\.skype\.com/CodeBlockEditor["'][^>]*>\s*(?:&nbsp;|&#160;|\s)*</p>`)
 )
 
-// originalImageURL points an AMS image URL at its imgpsh_fullsize view. For a
-// pasted image Teams puts the imgo view in src, a reduced JPEG, while
-// imgpsh_fullsize serves the image as uploaded, PNG included. It returns ""
-// when src is already that view or is not an AMS object URL.
+// originalImageURL is the imgpsh_fullsize view, the image as uploaded, of an AMS image whose src is its reduced
+// imgo JPEG; "" when src is already that view or no AMS object URL.
 func originalImageURL(src string) string {
 	u, err := url.Parse(src)
 	if err != nil || u.Scheme != "https" || !hasAMSHostSuffix(u.Hostname()) {

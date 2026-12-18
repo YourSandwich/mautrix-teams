@@ -943,9 +943,7 @@ func collapseConsecutiveSameUserSpans(body string, props []msteams.Mention) stri
 	}
 }
 
-// fetchAttachmentPreferOriginal fetches att.OriginalURL when it is set and
-// falls back to att.URL, so a pasted image arrives at full size where AMS keeps
-// it and as before where it does not.
+// fetchAttachmentPreferOriginal falls back to att.URL when att.OriginalURL is unset or fails.
 func (t *TeamsClient) fetchAttachmentPreferOriginal(
 	ctx context.Context,
 	att msteams.AMSAttachment,
