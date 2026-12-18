@@ -29,6 +29,7 @@ import (
 	"net/http/httptest"
 	"slices"
 	"strings"
+	"sync"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -195,11 +196,21 @@ func TestConnectNamesATrouterFailure(t *testing.T) {
 }
 
 type fakeTeams struct {
-	registers                   []int
-	frames                      [][]string
-	holdOpen                    bool
+	registers []int
+	frames    [][]string
+	holdOpen  bool
+	// registrarFails[k] makes the registrar refuse the k-th registration; each completed one is sent on registrations.
+	registrarFails              []bool
+	registrations               chan int
 	nTokens, nRegister, nSocket atomic.Int32
+	nRegistrar                  atomic.Int32
 }
+
+// workRegistrarApps is how many registrar POSTs one registration of a work account makes.
+const workRegistrarApps = 4
+
+// registrarBody is what the fake registrar's refusal says: a control character first, and longer than the log cap.
+var registrarBody = "\x01FIXTUREREGISTRARBODY" + strings.Repeat("b", 600)
 
 func (f *fakeTeams) serve(t *testing.T) *httptest.Server {
 	t.Helper()
@@ -223,7 +234,15 @@ func (f *fakeTeams) serve(t *testing.T) *httptest.Server {
 			}
 			_ = json.NewEncoder(w).Encode(trouterInfo{SocketIO: "http://" + r.Host + "/", SURL: "https://trouter.example.invalid/surl/"})
 		case r.URL.Path == "/registrar":
-			w.WriteHeader(http.StatusOK)
+			n := int(f.nRegistrar.Add(1)) - 1
+			if reg := n / workRegistrarApps; reg < len(f.registrarFails) && f.registrarFails[reg] {
+				http.Error(w, registrarBody, http.StatusServiceUnavailable)
+			} else {
+				w.WriteHeader(http.StatusOK)
+			}
+			if n%workRegistrarApps == workRegistrarApps-1 && f.registrations != nil {
+				f.registrations <- n / workRegistrarApps
+			}
 		case r.URL.Path == "/socket.io/1/":
 			_, _ = io.WriteString(w, "session:40:40:websocket")
 		case strings.HasPrefix(r.URL.Path, "/socket.io/1/websocket/"):
@@ -238,8 +257,12 @@ func (f *fakeTeams) serve(t *testing.T) *httptest.Server {
 				}
 			}
 			if f.holdOpen {
-				<-conn.CloseRead(r.Context()).Done()
-				return
+				// Reads and drops what the bridge writes until it closes; CloseRead would end the socket at its first write.
+				for {
+					if _, _, err := conn.Read(r.Context()); err != nil {
+						return
+					}
+				}
 			}
 			_ = conn.Close(websocket.StatusNormalClosure, "")
 		default:
@@ -547,13 +570,19 @@ func trouterScriptServer(t *testing.T) (conn *websocket.Conn, send chan<- string
 
 func TestTrouterSessionEndsWhenSilentAndAFrameResetsTheSilence(t *testing.T) {
 	c := newTestClient(t)
+	c.registrarURLForTest = "http://127.0.0.1:1/registrar"
 	t0 := time.Unix(1_700_000_000, 0)
 	var clock atomic.Int64
 	at := func(d time.Duration) { clock.Store(t0.Add(d).UnixNano()) }
 	at(0)
 	c.trouterNow = func() time.Time { return time.Unix(0, clock.Load()) }
 	ticks := make(chan time.Time)
-	c.trouterTicks = func(time.Duration) (<-chan time.Time, func()) { return ticks, func() {} }
+	c.trouterTicks = func(d time.Duration) (<-chan time.Time, func()) {
+		if d != trouterPingInterval {
+			return nil, func() {}
+		}
+		return ticks, func() {}
+	}
 	conn, send, got := trouterScriptServer(t)
 	ended := make(chan error, 1)
 	go func() {
@@ -620,6 +649,147 @@ func TestTrouterReconnectAsksForAResyncOnceUp(t *testing.T) {
 		c.runTrouter(conn, info, "endpoint")
 		if n := len(c.resyncNeeded); n != tc.want {
 			t.Errorf("%s: %d resync requests, want %d", tc.name, n, tc.want)
+		}
+	}
+}
+
+func TestTrouterSessionThatNeverRegisteredDoesNotStayUp(t *testing.T) {
+	up := []string{"1::", `6:::2+["pong"]`}
+	f := &fakeTeams{registers: []int{http.StatusOK, http.StatusOK, http.StatusOK, http.StatusOK},
+		frames: [][]string{up, up, up, up}, registrarFails: []bool{true, true, true}}
+	c, conn, info, waits := fakeTeamsClient(t, f, 4)
+	c.resyncNeeded = make(chan struct{}, 8)
+	logged := new(bytes.Buffer)
+	c.log = zerolog.New(logged)
+	c.wg.Add(1)
+	c.runTrouter(conn, info, "endpoint")
+	if want := []time.Duration{5 * time.Second, 10 * time.Second, 20 * time.Second, 5 * time.Second}; !slices.Equal(*waits, want) {
+		t.Errorf("waits %v, want the backoff growing while the registrar refuses and starting over after it took one", *waits)
+	}
+	ups := 0
+	for _, line := range logLines(t, logged) {
+		if line.Message == "Trouter session confirmed up" {
+			ups++
+		}
+	}
+	if n := f.nSocket.Load(); n != 4 || ups != 1 || len(c.resyncNeeded) != 1 {
+		t.Errorf("%d sockets, %d sessions up, %d resyncs; want each refused registration to end its session, and one up and one resync",
+			n, ups, len(c.resyncNeeded))
+	}
+}
+
+// syncBuffer is a log the client's goroutines write while the test may read it.
+type syncBuffer struct {
+	mu  sync.Mutex
+	buf bytes.Buffer
+}
+
+func (b *syncBuffer) Write(p []byte) (int, error) {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	return b.buf.Write(p)
+}
+
+func (b *syncBuffer) String() string {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	return b.buf.String()
+}
+
+func TestTrouterRenewalFailingOnceGivesOneNewSessionAndOneResync(t *testing.T) {
+	f := &fakeTeams{registers: []int{http.StatusOK, http.StatusOK}, holdOpen: true,
+		frames:         [][]string{{"1::", `6:::2+["pong"]`}, {"1::", `6:::2+["pong"]`}},
+		registrarFails: []bool{false, true}, registrations: make(chan int, 8)}
+	c, conn, info, waits := fakeTeamsClient(t, f, 2)
+	c.resyncNeeded = make(chan struct{}, 8)
+	logged := new(syncBuffer)
+	c.log = zerolog.New(logged)
+	renewals := make(chan time.Time)
+	c.trouterTicks = func(d time.Duration) (<-chan time.Time, func()) {
+		if d == trouterPingInterval {
+			return nil, func() {}
+		}
+		return renewals, func() {}
+	}
+	c.wg.Add(1)
+	done := make(chan struct{})
+	go func() {
+		c.runTrouter(conn, info, "endpoint")
+		close(done)
+	}()
+	registration := func(want int) {
+		t.Helper()
+		select {
+		case reg := <-f.registrations:
+			if reg != want {
+				t.Fatalf("registration %d, want %d", reg, want)
+			}
+		case <-done:
+			t.Fatalf("the Trouter loop ended before registration %d:\n%s", want, logged)
+		}
+	}
+	registration(0)
+	renewals <- time.Time{}
+	registration(1)
+	registration(2)
+	select {
+	case <-c.resyncNeeded:
+	case <-done:
+		t.Fatalf("the Trouter loop ended before the resync:\n%s", logged)
+	}
+	c.stopCancel()
+	<-done
+	if n := f.nSocket.Load(); n != 2 || len(c.resyncNeeded) != 0 || !slices.Equal(*waits, []time.Duration{5 * time.Second}) {
+		t.Errorf("%d sockets, %d more resyncs, waits %v; want the failed renewal to end its session, one new session and one resync",
+			n, len(c.resyncNeeded), *waits)
+	}
+}
+
+func TestTrouterRegistrationFailuresAreSeenWithoutTheirDetail(t *testing.T) {
+	f := &fakeTeams{registrarFails: []bool{true}}
+	srv := f.serve(t)
+	authz := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		http.Error(w, "FIXTUREAUTHZBODY", http.StatusServiceUnavailable)
+	}))
+	t.Cleanup(authz.Close)
+	logged := new(bytes.Buffer)
+	c := newTestClient(t)
+	c.log = zerolog.New(logged).Level(zerolog.DebugLevel)
+	c.registrarURLForTest, c.authzURLForTest = srv.URL+"/registrar", authz.URL
+	var refused *registrarStatusError
+	if err := c.trouterRegisterTransports(context.Background(), "https://trouter.example.invalid/surl/", "endpoint"); !errors.As(err, &refused) ||
+		refused.status != http.StatusServiceUnavailable {
+		t.Errorf("a refusing registrar: %v, want its status", err)
+	}
+	c.skype = &Token{Value: "skype-value", ExpiresAt: time.Now().Add(-time.Hour)}
+	if err := c.trouterRegisterTransports(context.Background(), "https://trouter.example.invalid/surl/", "endpoint"); err == nil {
+		t.Error("a token that cannot be refreshed: registered anyway")
+	}
+	c.logTrouterSessionEnd(&trouterRegistrationError{step: "renewal", err: &registrarStatusError{app: "TeamsCDLWebWorker", status: 503}})
+	var warned, refreshed, debugBodies, ended int
+	for _, line := range logLines(t, logged) {
+		switch {
+		case line.Level == "warn" && line.Message == "Trouter registrar non-2xx" && line.Status == 503 && line.App != "":
+			warned++
+		case line.Level == "warn" && line.Message == "Trouter registration could not refresh its tokens" &&
+			line.Step == "token refresh" && line.ErrorClass == "refresh failed":
+			refreshed++
+		case line.Level == "debug" && line.Message == "Trouter registrar non-2xx body" &&
+			strings.HasPrefix(line.Body, "?FIXTUREREGISTRARBODY") && len(line.Body) <= maxLoggedBodyBytes:
+			debugBodies++
+		case line.Level == "warn" && line.Message == "Trouter registration failed; reconnecting" &&
+			line.Step == "renewal" && line.App == "TeamsCDLWebWorker" && line.Status == 503:
+			ended++
+		}
+	}
+	if warned != workRegistrarApps || refreshed != 1 || debugBodies != workRegistrarApps || ended != 1 {
+		t.Errorf("warned %d, refreshed %d, debug bodies %d, ended %d:\n%s", warned, refreshed, debugBodies, ended, logged)
+	}
+	for raw := range strings.Lines(logged.String()) {
+		var level struct{ Level string }
+		_ = json.Unmarshal([]byte(raw), &level)
+		if level.Level != "debug" && (strings.Contains(raw, "FIXTURE") || strings.Contains(raw, "skype-value") || strings.Contains(raw, "auth-value")) {
+			t.Errorf("a line above debug holds a body or a token: %s", raw)
 		}
 	}
 }

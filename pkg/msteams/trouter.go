@@ -32,6 +32,7 @@ import (
 	"strings"
 	"sync/atomic"
 	"time"
+	"unicode"
 
 	"github.com/coder/websocket"
 )
@@ -255,6 +256,29 @@ func (e *trouterSilentError) Error() string {
 	return fmt.Sprintf("no frame for %s", e.silent)
 }
 
+// trouterRegistrationError ends a session whose registration failed at step (connect or renewal): unregistered,
+// its socket stays up but receives no pushes.
+type trouterRegistrationError struct {
+	step string
+	err  error
+}
+
+func (e *trouterRegistrationError) Error() string {
+	return "registration at " + e.step + ": " + e.err.Error()
+}
+
+func (e *trouterRegistrationError) Unwrap() error { return e.err }
+
+// registrarStatusError is a registrar's answer other than 2xx to one app's registration.
+type registrarStatusError struct {
+	app    string
+	status int
+}
+
+func (e *registrarStatusError) Error() string {
+	return fmt.Sprintf("registrar %s: %d", e.app, e.status)
+}
+
 // trouterTick is one ping tick of a session: the reason to end it, or nil once the ping went out.
 func trouterTick(now, lastFrame time.Time, ping func() error) error {
 	if silent := now.Sub(lastFrame); silent > trouterSilenceLimit {
@@ -278,7 +302,9 @@ func (c *Client) runTrouter(conn *websocket.Conn, info *trouterInfo, endpoint st
 			return
 		}
 		c.logTrouterSessionEnd(err)
-		if up {
+		// A registrar that keeps failing must not reset the backoff: only a session that registered starts it over.
+		var unregistered *trouterRegistrationError
+		if up && !errors.As(err, &unregistered) {
 			wait = trouterFirstWait
 		}
 		if conn, info, wait, err = c.trouterReconnect(endpoint, wait); err != nil {
@@ -293,9 +319,16 @@ func (c *Client) runTrouter(conn *websocket.Conn, info *trouterInfo, endpoint st
 
 func (c *Client) logTrouterSessionEnd(err error) {
 	var silent *trouterSilentError
+	var unregistered *trouterRegistrationError
+	var refused *registrarStatusError
 	switch {
 	case errors.As(err, &silent):
 		c.log.Warn().Int64("silent_s", int64(silent.silent/time.Second)).Msg("Trouter silent too long; reconnecting")
+	case errors.As(err, &unregistered) && errors.As(err, &refused):
+		c.log.Warn().Str("step", unregistered.step).Str("app", refused.app).Int("status", refused.status).
+			Msg("Trouter registration failed; reconnecting")
+	case errors.As(err, &unregistered):
+		c.log.Warn().Str("step", unregistered.step).Msg("Trouter registration failed; reconnecting")
 	case err != nil:
 		c.log.Warn().Err(err).Msg("Trouter session ended; reconnecting")
 	}
@@ -353,18 +386,21 @@ func (c *Client) trouterSession1(conn *websocket.Conn, info *trouterInfo, endpoi
 	}()
 
 	// Re-registration ticker. Reuses the open socket; only the registrar
-	// POST refreshes (it doesn't drop the WS).
+	// POST refreshes (it doesn't drop the WS). A failed renewal ends the session.
 	c.wg.Add(1)
 	go func() {
 		defer c.wg.Done()
-		t := time.NewTicker(time.Duration(trouterRegistrationTTL-60) * time.Second)
-		defer t.Stop()
+		ticks, stop := c.trouterTicks(time.Duration(trouterRegistrationTTL-60) * time.Second)
+		defer stop()
 		for {
 			select {
 			case <-ctx.Done():
 				return
-			case <-t.C:
-				_ = c.trouterRegisterTransports(ctx, info.SURL, endpoint)
+			case <-ticks:
+				if err := c.trouterRegisterTransports(ctx, info.SURL, endpoint); err != nil {
+					cancel(&trouterRegistrationError{step: "renewal", err: err})
+					return
+				}
 			}
 		}
 	}()
@@ -381,7 +417,11 @@ func (c *Client) trouterSession1(conn *websocket.Conn, info *trouterInfo, endpoi
 		if typ != websocket.MessageText {
 			continue
 		}
-		if by := c.handleTrouterFrame(ctx, conn, info, endpoint, data); by != "" && !up {
+		by, err := c.handleTrouterFrame(ctx, conn, info, endpoint, data)
+		if err != nil {
+			return up, err
+		}
+		if by != "" && !up {
 			up = true
 			c.log.Debug().Str("by", by).Msg("Trouter session confirmed up")
 			if reconnected {
@@ -393,10 +433,10 @@ func (c *Client) trouterSession1(conn *websocket.Conn, info *trouterInfo, endpoi
 
 // handleTrouterFrame decodes one socket.io v0.9 frame. Format
 // "{type}:{id?}{+?}:{endpoint?}:{payload?}" - 1=connect, 2=heartbeat,
-// 3=ephemeral, 5=sequential, 6=ack.
-func (c *Client) handleTrouterFrame(ctx context.Context, conn *websocket.Conn, info *trouterInfo, endpoint string, frame []byte) (upBy string) {
+// 3=ephemeral, 5=sequential, 6=ack. A failed registration at connect is the session's end.
+func (c *Client) handleTrouterFrame(ctx context.Context, conn *websocket.Conn, info *trouterInfo, endpoint string, frame []byte) (upBy string, err error) {
 	if len(frame) == 0 {
-		return ""
+		return "", nil
 	}
 	c.log.Trace().Str("kind", string(frame[:1])).Int("len", len(frame)).Msg("Trouter frame")
 	switch frame[0] {
@@ -404,13 +444,13 @@ func (c *Client) handleTrouterFrame(ctx context.Context, conn *websocket.Conn, i
 		c.log.Debug().Msg("Trouter session up; authenticating and registering transports")
 		if err := c.trouterSendAuth(ctx, conn, info); err != nil {
 			c.log.Warn().Err(err).Msg("Trouter authenticate write failed")
-			return ""
+			return "", nil
 		}
 		if err := c.trouterSendActive(ctx, conn, true); err != nil {
 			c.log.Debug().Err(err).Msg("Trouter user.activity failed")
 		}
 		if err := c.trouterRegisterTransports(ctx, info.SURL, endpoint); err != nil {
-			c.log.Warn().Err(err).Msg("Trouter transport registration failed")
+			return "", &trouterRegistrationError{step: "connect", err: err}
 		}
 		// Presence subscriptions name the socket address, which changes here.
 		go c.renewPresence(ctx)
@@ -420,7 +460,7 @@ func (c *Client) handleTrouterFrame(ctx context.Context, conn *websocket.Conn, i
 		if payload := payloadAfter3Colons(frame); payload != nil {
 			c.handleTrouterRequest(ctx, conn, payload)
 		}
-		return "request"
+		return "request", nil
 	case '5':
 		// Trouter redelivers event frames that aren't acked.
 		if id := socketIOAckID(frame); id != "" {
@@ -431,12 +471,12 @@ func (c *Client) handleTrouterFrame(ctx context.Context, conn *websocket.Conn, i
 		}
 	case '6':
 		if _, args, _ := bytes.Cut(payloadAfter3Colons(frame), []byte("+")); bytes.Equal(args, []byte(`["pong"]`)) {
-			return "pong"
+			return "pong", nil
 		}
 	default:
 		c.log.Debug().Str("frame_prefix", string(frame[:1])).Int("len", len(frame)).Msg("Trouter: unknown frame")
 	}
-	return ""
+	return "", nil
 }
 
 func socketIOAckID(frame []byte) string {
@@ -1251,6 +1291,14 @@ func (c *Client) trouterSendActive(ctx context.Context, conn *websocket.Conn, ac
 // chatsvc reuses our endpoint id rather than minting a new one.
 func (c *Client) trouterRegisterTransports(ctx context.Context, surl, endpoint string) error {
 	if err := c.ensureFreshTokens(ctx, true, true); err != nil {
+		if ctx.Err() == nil {
+			ev := c.log.Warn().Str("step", "token refresh").Str("error_class", tokenErrorClass(err))
+			var status *StatusError
+			if errors.As(err, &status) {
+				ev = ev.Int("status", status.Status)
+			}
+			ev.Msg("Trouter registration could not refresh its tokens")
+		}
 		return fmt.Errorf("refresh tokens for registrar: %w", err)
 	}
 	type registration struct {
@@ -1323,16 +1371,38 @@ func (c *Client) trouterRegisterTransports(ctx context.Context, surl, endpoint s
 			}
 			continue
 		}
-		drained, _ := io.ReadAll(io.LimitReader(resp.Body, 4096))
+		drained, _ := io.ReadAll(io.LimitReader(resp.Body, maxLoggedBodyBytes))
 		resp.Body.Close()
-		if resp.StatusCode >= 400 {
-			c.log.Warn().Int("status", resp.StatusCode).Str("app", app.appID).Bytes("body", drained).Msg("Trouter registrar non-2xx")
+		if resp.StatusCode < 200 || resp.StatusCode >= 300 {
+			c.log.Warn().Int("status", resp.StatusCode).Str("app", app.appID).Msg("Trouter registrar non-2xx")
+			c.log.Debug().Str("app", app.appID).Str("body", loggableBody(drained)).Msg("Trouter registrar non-2xx body")
 			if firstErr == nil {
-				firstErr = fmt.Errorf("registrar %s: %d", app.appID, resp.StatusCode)
+				firstErr = &registrarStatusError{app: app.appID, status: resp.StatusCode}
 			}
 		}
 	}
 	return firstErr
+}
+
+// maxLoggedBodyBytes caps the part of an error answer's body a debug line shows.
+const maxLoggedBodyBytes = 512
+
+// loggableBody is an answer's body for a debug line: valid UTF-8, its control characters replaced.
+func loggableBody(body []byte) string {
+	return strings.Map(func(r rune) rune {
+		if unicode.IsControl(r) {
+			return '?'
+		}
+		return r
+	}, strings.ToValidUTF8(string(body), "?"))
+}
+
+// tokenErrorClass names a token failure for a log line that must hold no part of a token or of an answer.
+func tokenErrorClass(err error) string {
+	if IsCredentialError(err) {
+		return "credential refused"
+	}
+	return "refresh failed"
 }
 
 // generateCorrelationVector returns a correlation-vector base for the "cv"

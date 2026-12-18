@@ -844,6 +844,12 @@ type logLine struct {
 	To      string `json:"to_host"`
 	By      string `json:"by"`
 	SilentS int64  `json:"silent_s"`
+	Step    string `json:"step"`
+	App     string `json:"app"`
+	Status  int    `json:"status"`
+	// ErrorClass and Body are the registration's log fields.
+	ErrorClass string `json:"error_class"`
+	Body       string `json:"body"`
 }
 
 func logLines(t *testing.T, logged *bytes.Buffer) []logLine {
