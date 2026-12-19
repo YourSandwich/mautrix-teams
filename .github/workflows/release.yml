@@ -155,11 +155,18 @@ jobs:
           [ -n "${{ github.event.inputs.tag }}" ] && TAG="${{ github.event.inputs.tag }}"
           echo "tag=${TAG}" >> "$GITHUB_OUTPUT"
 
+      - name: Check the changelog section and the release notes
+        env:
+          TAG: ${{ steps.tag.outputs.tag }}
+        run: sh .github/check-release-notes.sh "${TAG#v}"
+
       - name: Create release
-        uses: softprops/action-gh-release@v3
+        # Pinned to v3's commit, not the movable tag, so a moved tag can't swap the code that holds the release token.
+        uses: softprops/action-gh-release@76df9a0d4636bcedaa4271df5a97749b18adabf5 # v3
         with:
           tag_name: ${{ steps.tag.outputs.tag }}
           name: ${{ steps.tag.outputs.tag }}
           files: flat/*
           fail_on_unmatched_files: true
+          body_path: docs/release-notes/${{ steps.tag.outputs.tag }}.md
           generate_release_notes: true
