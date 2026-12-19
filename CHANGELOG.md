@@ -222,8 +222,8 @@ Versioning](https://semver.org/spec/v2.0.0.html).
   `.well-known` alike, must be an absolute https address with a host, and a
   redirect is followed only to such an address (at most ten, as before). Any
   other address, such as http:// or one without a host, is refused and the
-  bridge does not connect to the LiveKit room. Errors from that request no
-  longer carry the service's URL.
+  bridge does not connect to the LiveKit room. Errors from that request name
+  only the kind of failure, never the service's URL, host or address.
 
 ### Known limits
 

@@ -18,14 +18,17 @@ package matrixrtc
 import (
 	"bytes"
 	"context"
+	"crypto/tls"
 	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
+	"net"
 	"net/http"
 	"net/url"
 	"strings"
 
+	"github.com/rs/zerolog"
 	"maunium.net/go/mautrix"
 	"maunium.net/go/mautrix/id"
 )
@@ -52,13 +55,48 @@ func httpsRedirectsOnly(req *http.Request, via []*http.Request) error {
 	return nil
 }
 
-// withoutURL drops the URL a *url.Error names, since the callers log it above debug, and keeps its cause.
-func withoutURL(err error) error {
-	var urlErr *url.Error
-	if errors.As(err, &urlErr) {
-		return fmt.Errorf("post sfu/get: %w", urlErr.Err)
+// tokenRequestError is a failed token post. Its text names only the failure's class, since the callers log it above
+// debug and the cause's own text can name the service's host, address or URL; Unwrap keeps the cause for errors.Is.
+type tokenRequestError struct {
+	class string
+	cause error
+}
+
+func (e *tokenRequestError) Error() string { return "post sfu/get: " + e.class }
+
+func (e *tokenRequestError) Unwrap() error { return e.cause }
+
+// requestFailure gives client.Do's error its class and logs the class and the cause's type, never the cause's text.
+func requestFailure(ctx context.Context, err error) error {
+	var (
+		certErr *tls.CertificateVerificationError
+		dnsErr  *net.DNSError
+		netErr  net.Error
+		opErr   *net.OpError
+		urlErr  *url.Error
+	)
+	class := "the request to the service failed"
+	switch {
+	case errors.Is(err, ErrInsecureServiceURL):
+		class = "a redirect was not to an https URL with a host"
+	case errors.As(err, &certErr):
+		class = "the service's certificate was refused"
+	case errors.As(err, &dnsErr):
+		class = "the service's name did not resolve"
+	case errors.Is(err, context.Canceled):
+		class = "the request was canceled"
+	case errors.As(err, &netErr) && netErr.Timeout():
+		class = "the request timed out"
+	case errors.As(err, &opErr):
+		class = "the connection to the service failed"
 	}
-	return err
+	cause := err
+	if errors.As(err, &urlErr) {
+		cause = urlErr.Err
+	}
+	zerolog.Ctx(ctx).Debug().Str("class", class).Str("cause_type", fmt.Sprintf("%T", cause)).
+		Msg("LiveKit token request failed")
+	return &tokenRequestError{class: class, cause: err}
 }
 
 // LiveKitToken gets a LiveKit URL and token from the transport's
@@ -83,7 +121,7 @@ func LiveKitToken(ctx context.Context, client *http.Client, transport Transport,
 	tokenClient.CheckRedirect = httpsRedirectsOnly
 	resp, err := tokenClient.Do(req)
 	if err != nil {
-		return "", "", withoutURL(err)
+		return "", "", requestFailure(ctx, err)
 	}
 	defer resp.Body.Close()
 	if resp.StatusCode >= 400 {
