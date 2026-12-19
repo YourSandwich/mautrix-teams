@@ -206,6 +206,11 @@ Versioning](https://semver.org/spec/v2.0.0.html).
   icon's cache now falls back to the user cache folder and then the temp
   folder, and a write that no folder takes is logged with the paths it tried
   (#10, thanks to @jostreff).
+- A plain reply, an edit of a reply or a picture's caption sent from Matrix
+  keeps its line breaks in Teams; before, its lines arrived run together.
+- A Teams message sent as plain text keeps its line breaks in Matrix, and text
+  in it that looks like markup, such as `<b>` or a link, shows as written
+  instead of as formatting.
 
 ### Security
 
@@ -229,6 +234,14 @@ Versioning](https://semver.org/spec/v2.0.0.html).
   other address, such as http:// or one without a host, is refused and the
   bridge does not connect to the LiveKit room. Errors from that request name
   only the kind of failure, never the service's URL, host or address.
+- The bridge's log lines above the debug level no longer hold the web
+  addresses it requests, the network addresses of a call's media connection,
+  the names of shared files, people's Teams or Matrix ids, or the text of a
+  service's error answer. A failed request names what was asked and its status
+  or the kind of failure, such as "dial tcp: connection refused" or "lookup: no
+  such host", and the details are logged at the debug level only. Before, a
+  failed download of a shared file could log the file's download link, which
+  opens the file without signing in.
 
 ### Known limits
 
