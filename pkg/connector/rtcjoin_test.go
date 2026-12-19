@@ -149,6 +149,7 @@ func TestLiveMeetingInitiatorIsLoggedAtDebugOnly(t *testing.T) {
 var callLogFieldsAtDebug = []struct{ file, key string }{
 	{"rtcroster.go", "participant"},
 	{"rtchand.go", "participant"},
+	{"rtcvideo.go", "participant"},
 }
 
 func TestCallLogFieldsStayAtDebug(t *testing.T) {

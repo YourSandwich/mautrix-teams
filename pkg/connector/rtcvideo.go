@@ -173,7 +173,8 @@ func (v *bridgedVideo) pumpToLiveKit(ctx context.Context, leg *teamsmedia.VideoL
 			out = &tile.screen
 		}
 		if out.forward(ctx, tile.room, pkt, slots[i].ScreenShare, func(ssrc uint32) { _ = leg.RequestKeyFrame(ssrc) }) {
-			zerolog.Ctx(ctx).Info().Str("participant", mri).Bool("screen_share", slots[i].ScreenShare).Msg("Forwarding video from Teams")
+			zerolog.Ctx(ctx).Info().Bool("screen_share", slots[i].ScreenShare).Msg("Forwarding video from Teams")
+			zerolog.Ctx(ctx).Debug().Str("participant", mri).Msg("The Teams participant whose video is forwarded")
 		}
 	}
 }
