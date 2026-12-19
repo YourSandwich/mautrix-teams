@@ -16,11 +16,17 @@
 package matrixrtc
 
 import (
+	"bytes"
 	"context"
+	"encoding/json"
+	"errors"
 	"net/http"
 	"net/http/httptest"
+	"strings"
+	"syscall"
 	"testing"
 
+	"github.com/rs/zerolog"
 	"maunium.net/go/mautrix"
 )
 
@@ -90,6 +96,23 @@ func TestRtc1TheStableTransportsEndpointComesFirst(t *testing.T) {
 				t.Errorf("%+v from %q, %v; want %s from %q", got, source, err, tc.want, tc.source)
 			}
 		})
+	}
+}
+
+func TestRtc1AFailedWellKnownReadNamesTheCauseNotTheServer(t *testing.T) {
+	closed := httptest.NewServer(http.NotFoundHandler())
+	closed.Close()
+	serverName := closed.Listener.Addr().String()
+	var logged bytes.Buffer
+	_, err := DiscoverTransport(zerolog.New(&logged).WithContext(context.Background()), http.DefaultClient, serverName)
+	var line struct{ Level, Error string }
+	switch {
+	case err == nil || err.Error() != "Get: dial tcp: connection refused":
+		t.Errorf("DiscoverTransport: %v, want the cause's class only", err)
+	case !errors.Is(err, syscall.ECONNREFUSED):
+		t.Errorf("DiscoverTransport: %v does not unwrap to the refusal", err)
+	case json.Unmarshal(logged.Bytes(), &line) != nil || line.Level != "debug" || !strings.Contains(line.Error, serverName):
+		t.Errorf("logged %q, want the whole error on one debug line", logged.String())
 	}
 }
 

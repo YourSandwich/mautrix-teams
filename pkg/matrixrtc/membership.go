@@ -25,8 +25,11 @@ import (
 	"net/http"
 	"time"
 
+	"github.com/rs/zerolog"
 	"maunium.net/go/mautrix/event"
 	"maunium.net/go/mautrix/id"
+
+	"go.mau.fi/mautrix-teams/pkg/internal/errclass"
 )
 
 var (
@@ -103,7 +106,8 @@ func DiscoverTransport(ctx context.Context, client *http.Client, serverName stri
 	}
 	resp, err := client.Do(req)
 	if err != nil {
-		return Transport{}, err
+		zerolog.Ctx(ctx).Debug().Err(err).Msg("The homeserver's .well-known could not be read")
+		return Transport{}, errclass.WithoutURL(err)
 	}
 	defer resp.Body.Close()
 	var wellKnown struct {
