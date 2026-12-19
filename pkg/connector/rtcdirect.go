@@ -104,7 +104,8 @@ func (t *TeamsClient) pickUpRing(ctx context.Context, roomID id.RoomID, answered
 		}
 		member, err := matrixrtc.Join(ctx, intent, roomID, intent.UserID, ghostCallDevice, transport)
 		if err != nil {
-			zerolog.Ctx(ctx).Warn().Err(err).Stringer("member", intent.UserID).Msg("Failed to pick up the ring")
+			zerolog.Ctx(ctx).Warn().Err(err).Msg("Failed to pick up the ring")
+			zerolog.Ctx(ctx).Debug().Stringer("member", intent.UserID).Msg("The member that failed to pick up the ring")
 			continue
 		}
 		members = append(members, member)
@@ -124,7 +125,8 @@ func (t *TeamsClient) declineDirectCall(ctx context.Context, roomID id.RoomID) {
 	}
 	for _, intent := range t.bridgeMembers(ctx, roomID) {
 		if _, err := intent.SendMessageEvent(ctx, roomID, matrixrtc.DeclineEvent, matrixrtc.DeclineContent(ring.(id.EventID))); err != nil {
-			zerolog.Ctx(ctx).Warn().Err(err).Stringer("member", intent.UserID).Msg("Failed to decline the call in Matrix")
+			zerolog.Ctx(ctx).Warn().Err(err).Msg("Failed to decline the call in Matrix")
+			zerolog.Ctx(ctx).Debug().Stringer("member", intent.UserID).Msg("The member that failed to decline the call in Matrix")
 		}
 	}
 }
@@ -171,7 +173,8 @@ func (tc *TeamsConnector) handleCallRing(ctx context.Context, evt *event.Event) 
 // ringing stops when the caller gives up, another of the user's endpoints
 // answers, or the user declines in Matrix.
 func (t *TeamsClient) ringIncomingCall(ctx context.Context, inc *msteams.IncomingCall) {
-	log := zerolog.Ctx(ctx).With().Str("call_id", inc.CallID).Str("caller", inc.From).Logger()
+	log := zerolog.Ctx(ctx).With().Str("call_id", inc.CallID).Logger()
+	log.Debug().Str("caller", inc.From).Msg("A Teams call comes in")
 	ctx = log.WithContext(ctx)
 	roomID := t.waitForPortalRoom(ctx, inc.ThreadID)
 	switch {

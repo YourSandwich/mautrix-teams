@@ -150,6 +150,8 @@ var callLogFieldsAtDebug = []struct{ file, key string }{
 	{"rtcroster.go", "participant"},
 	{"rtchand.go", "participant"},
 	{"rtcvideo.go", "participant"},
+	{"rtcdirect.go", "caller"},
+	{"rtcdirect.go", "member"},
 }
 
 func TestCallLogFieldsStayAtDebug(t *testing.T) {
