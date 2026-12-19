@@ -16,6 +16,7 @@
 package msteams
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
@@ -30,6 +31,8 @@ import (
 	"sync"
 	"testing"
 	"time"
+
+	"github.com/rs/zerolog"
 
 	"go.mau.fi/mautrix-teams/pkg/teamsmedia"
 )
@@ -1018,5 +1021,47 @@ func TestLateCallAgentFrame(t *testing.T) {
 	case ev := <-c.Events():
 		t.Errorf("unexpected event for %q", ev.ThreadID)
 	default:
+	}
+}
+
+func TestCallbackClass(t *testing.T) {
+	for path, want := range map[string]string{
+		"call/mediaAnswer/leg-1?x=2":       "call/mediaAnswer",
+		"call/end/":                        "call/end/",
+		"call/somethingNew/8:orgid:x":      "call/",
+		"conversation/admit/8:orgid:x":     "conversation/admit",
+		"conversation/conversationUpdate/": "conversation/",
+		"8:orgid:x/conversation/admit":     "other",
+		"":                                 "other",
+	} {
+		if got := callbackClass(path); got != want {
+			t.Errorf("callbackClass(%q) = %q, want %q", path, got, want)
+		}
+	}
+}
+
+func TestDroppedCallbacksNameTheirPathAtDebugOnly(t *testing.T) {
+	const path = "call/mediaAnswer/leg-7f3a?private=1"
+	for _, drop := range []struct {
+		msg string
+		run func(call *Call)
+	}{
+		{"nobody waits for", func(call *Call) { call.handle(callCallback{path: path}) }},
+		{"queue full", func(call *Call) { call.handleCallback("https://t/s/callAgent/ep-1/0000abcd/"+path, nil) }},
+	} {
+		for _, tc := range []struct {
+			level    zerolog.Level
+			wantPath bool
+		}{{zerolog.InfoLevel, false}, {zerolog.DebugLevel, true}} {
+			var out bytes.Buffer
+			call := &Call{c: &Client{log: zerolog.New(&out).Level(tc.level)}, endpointID: "ep-1", offerType: directContentType}
+			drop.run(call)
+			if !strings.Contains(out.String(), `"level":"warn","class":"call/mediaAnswer"`) || !strings.Contains(out.String(), drop.msg) {
+				t.Errorf("%s, %s: no warning naming the callback's class: %s", drop.msg, tc.level, out.String())
+			}
+			if strings.Contains(out.String(), "leg-7f3a") != tc.wantPath {
+				t.Errorf("%s, %s: the callback's path in the log is %v, want %v: %s", drop.msg, tc.level, !tc.wantPath, tc.wantPath, out.String())
+			}
+		}
 	}
 }
