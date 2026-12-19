@@ -536,7 +536,8 @@ func (c *Client) handleTrouterRequest(ctx context.Context, conn *websocket.Conn,
 	}
 	body, err := gunzipBase64(req.Body)
 	if err != nil {
-		c.log.Warn().Err(err).Str("url", req.URL).Msg("Trouter: dropped a gzipped body that didn't unpack")
+		c.log.Warn().Err(err).Msg("Trouter: dropped a gzipped body that didn't unpack")
+		c.log.Debug().Str("url", req.URL).Msg("Trouter: the request whose body didn't unpack")
 		return
 	}
 	c.dispatchTrouterRequest(req.URL, body)
