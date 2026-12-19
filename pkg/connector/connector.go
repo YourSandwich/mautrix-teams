@@ -21,6 +21,7 @@ import (
 	"crypto/sha256"
 	_ "embed"
 	"encoding/hex"
+	"errors"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -189,18 +190,48 @@ func (tc *TeamsConnector) currentNetworkIcon() id.ContentURIString {
 	return ""
 }
 
-// iconCacheFile pins the uploaded mxc URI so restarts don't re-upload the
-// avatar. CWD survives the systemd unit's PrivateTmp; UserCacheDir doesn't.
-func (tc *TeamsConnector) iconCacheFile() string {
+// iconCacheFiles pin the uploaded mxc URI so restarts don't re-upload the
+// avatar. CWD comes first: the systemd unit runs in its state folder, which
+// outlives PrivateTmp and needs no .cache; a daemon started in / falls through.
+func iconCacheFiles() []string {
 	sum := sha256.Sum256(teamsLogoPNG)
 	name := "mautrix-teams.icon." + hex.EncodeToString(sum[:6])
+	var files []string
 	if cwd, err := os.Getwd(); err == nil && cwd != "" {
-		return filepath.Join(cwd, name)
+		files = append(files, filepath.Join(cwd, name))
 	}
 	if dir, err := os.UserCacheDir(); err == nil && dir != "" {
-		return filepath.Join(dir, name)
+		files = append(files, filepath.Join(dir, name))
 	}
-	return filepath.Join(os.TempDir(), name)
+	return append(files, filepath.Join(os.TempDir(), name))
+}
+
+// readIconCache is the mxc URI in the first of files that holds one.
+func readIconCache(files []string) id.ContentURIString {
+	for _, file := range files {
+		if data, err := os.ReadFile(file); err == nil && len(data) > 0 {
+			return id.ContentURIString(data)
+		}
+	}
+	return ""
+}
+
+// writeIconCache pins mxc in the first of files that takes it, making its
+// folder when missing (a service home may have no .cache); it warns only
+// when none does.
+func writeIconCache(log *zerolog.Logger, files []string, mxc id.ContentURIString) {
+	errs := make([]error, 0, len(files))
+	for _, file := range files {
+		err := os.MkdirAll(filepath.Dir(file), 0o700)
+		if err == nil {
+			err = os.WriteFile(file, []byte(mxc), 0o644)
+		}
+		if err == nil {
+			return
+		}
+		errs = append(errs, err)
+	}
+	log.Warn().Err(errors.Join(errs...)).Strs("paths", files).Msg("Failed to write icon cache")
 }
 
 func (tc *TeamsConnector) uploadNetworkIcon(ctx context.Context) {
@@ -208,9 +239,8 @@ func (tc *TeamsConnector) uploadNetworkIcon(ctx context.Context) {
 	if tc.br == nil || tc.br.Bot == nil {
 		return
 	}
-	cache := tc.iconCacheFile()
-	if data, err := os.ReadFile(cache); err == nil && len(data) > 0 {
-		mxc := id.ContentURIString(data)
+	files := iconCacheFiles()
+	if mxc := readIconCache(files); mxc != "" {
 		tc.networkIcon.Store(&mxc)
 		log.Debug().Str("mxc", string(mxc)).Msg("Reusing cached network icon")
 		return
@@ -221,7 +251,7 @@ func (tc *TeamsConnector) uploadNetworkIcon(ctx context.Context) {
 		return
 	}
 	tc.networkIcon.Store(&mxc)
-	_ = os.WriteFile(cache, []byte(mxc), 0o644)
+	writeIconCache(&log, files, mxc)
 	log.Info().Str("mxc", string(mxc)).Msg("Network icon uploaded")
 	// bridgev2 leaves the bot's avatar as it is while appservice.bot.avatar is
 	// empty, so a fresh install gets the logo here; a set key is bridgev2's.
