@@ -17,6 +17,8 @@ package errclass
 
 import (
 	"context"
+	"crypto/tls"
+	"crypto/x509"
 	"errors"
 	"net"
 	"net/url"
@@ -41,8 +43,17 @@ func TestWithoutURLNamesOnlyTheCauseClass(t *testing.T) {
 		"Get: lookup: timeout":           lookup(net.DNSError{Err: "i/o timeout", IsTimeout: true}),
 		"Get: lookup: temporary failure": lookup(net.DNSError{Err: "server misbehaving", IsTemporary: true}),
 		"Get: lookup: failed":            lookup(net.DNSError{Err: "cannot unmarshal DNS message"}),
-		"Get: context canceled":          context.Canceled,
-		"Get: no cause":                  nil,
+		"Get: dial tcp: address error": &net.OpError{Op: "dial", Net: "tcp",
+			Err: &net.AddrError{Err: "missing port in address", Addr: host}},
+		"Get: tls: certificate is not for this host": &tls.CertificateVerificationError{Err: x509.HostnameError{
+			Certificate: &x509.Certificate{DNSNames: []string{"other-4e2b.example"}}, Host: host}},
+		"Get: tls: certificate signed by an unknown authority": &tls.CertificateVerificationError{
+			Err: x509.UnknownAuthorityError{}},
+		"Get: tls: certificate invalid": &tls.CertificateVerificationError{Err: x509.CertificateInvalidError{
+			Reason: x509.NameMismatch, Detail: host}},
+		"Get: tls: certificate refused": &tls.CertificateVerificationError{Err: errors.New("x509: " + host)},
+		"Get: context canceled":         context.Canceled,
+		"Get: no cause":                 nil,
 	} {
 		whole := &url.Error{Op: "Get", URL: "https://" + host + "/private-path-4e2b", Err: cause}
 		got := WithoutURL(whole)

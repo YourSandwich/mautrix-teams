@@ -15,11 +15,13 @@
 // along with this program.  If not, see <https://www.gnu.org/licenses/>.
 
 // Package errclass names a failed request by its class for logs above debug: without its URL, and without the address
-// or host name a dial or lookup writes. The whole error stays wrapped for errors.Is and errors.As and belongs on a
-// debug line beside it.
+// or host name a dial, lookup or certificate check writes. The whole error stays wrapped for errors.Is and errors.As
+// and belongs on a debug line beside it.
 package errclass
 
 import (
+	"crypto/tls"
+	"crypto/x509"
 	"errors"
 	"net"
 	"net/url"
@@ -41,7 +43,8 @@ func (e *classError) Error() string { return e.text }
 func (e *classError) Unwrap() error { return e.cause }
 
 // WithoutURL is a request's transport error without the address *url.Error writes into its text and without the
-// address or host name of a dial or lookup inside it; an error holding no *url.Error comes back as it is.
+// address or host name of a dial, lookup or certificate check inside it; an error holding no *url.Error comes back as
+// it is.
 func WithoutURL(err error) error {
 	var ue *url.Error
 	if !errors.As(err, &ue) {
@@ -50,7 +53,7 @@ func WithoutURL(err error) error {
 	return New(ue.Op+": "+causeClass(ue.Err), err)
 }
 
-// causeClass names a transport failure without the address or host name a dial or lookup error writes.
+// causeClass names a transport failure without the address or host name a dial, lookup or certificate error writes.
 func causeClass(err error) string {
 	if err == nil {
 		return "no cause"
@@ -69,15 +72,39 @@ func causeClass(err error) string {
 	}
 	var opErr *net.OpError
 	if !errors.As(err, &opErr) {
-		return err.Error()
+		return otherClass(err)
 	}
 	text := opErr.Op + " " + opErr.Net
-	var sysErr *os.SyscallError
-	switch {
-	case errors.As(opErr.Err, &sysErr) && sysErr.Err != nil:
-		return text + ": " + sysErr.Err.Error()
-	case opErr.Err != nil:
-		return text + ": " + opErr.Err.Error()
+	if opErr.Err == nil {
+		return text
 	}
-	return text
+	return text + ": " + otherClass(opErr.Err)
+}
+
+// otherClass names a system call's error, a malformed address or a refused certificate by its class, without the
+// address or host names their texts hold; any other failure by its own text.
+func otherClass(err error) string {
+	var (
+		sysErr     *os.SyscallError
+		addrErr    *net.AddrError
+		hostErr    x509.HostnameError
+		authErr    x509.UnknownAuthorityError
+		invalidErr x509.CertificateInvalidError
+		certErr    *tls.CertificateVerificationError
+	)
+	switch {
+	case errors.As(err, &sysErr) && sysErr.Err != nil:
+		return sysErr.Err.Error()
+	case errors.As(err, &addrErr):
+		return "address error"
+	case errors.As(err, &hostErr):
+		return "tls: certificate is not for this host"
+	case errors.As(err, &authErr):
+		return "tls: certificate signed by an unknown authority"
+	case errors.As(err, &invalidErr):
+		return "tls: certificate invalid"
+	case errors.As(err, &certErr):
+		return "tls: certificate refused"
+	}
+	return err.Error()
 }
