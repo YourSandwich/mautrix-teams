@@ -18,7 +18,10 @@ package msteams
 import (
 	"errors"
 	"fmt"
-	"net/url"
+
+	"github.com/rs/zerolog"
+
+	"go.mau.fi/mautrix-teams/pkg/internal/errclass"
 )
 
 var (
@@ -56,14 +59,11 @@ func (e *StatusError) Error() string {
 	return fmt.Sprintf("msteams: %s answered %d", e.Method, e.Status)
 }
 
-// withoutURL is a request's transport error without the address *url.Error writes into its text; what failed stays
-// wrapped for errors.Is and errors.As.
-func withoutURL(err error) error {
-	var ue *url.Error
-	if errors.As(err, &ue) {
-		return fmt.Errorf("%s: %w", ue.Op, ue.Err)
-	}
-	return err
+// withoutURL is a request's transport error by its class (errclass.WithoutURL), since callers log it above debug; the
+// whole error goes to log's debug line.
+func withoutURL(log *zerolog.Logger, err error) error {
+	log.Debug().Err(err).Msg("A Teams request failed")
+	return errclass.WithoutURL(err)
 }
 
 // statusRefusal is an error status of a Teams service as an error naming what was asked and the status only; the

@@ -31,6 +31,8 @@ import (
 	"time"
 	"unicode"
 	"unicode/utf8"
+
+	"github.com/rs/zerolog"
 )
 
 // OAuth client IDs owned by Microsoft for the Teams web client. These are the
@@ -213,7 +215,7 @@ func (c *Client) refreshScope(ctx context.Context, scope, tenantOverride string,
 	req.Header.Set("Accept", "application/json")
 	resp, err := c.http.Do(req)
 	if err != nil {
-		return nil, fmt.Errorf("token endpoint: %w", withoutURL(err))
+		return nil, fmt.Errorf("token endpoint: %w", withoutURL(&c.log, err))
 	}
 	defer resp.Body.Close()
 	body, _ := io.ReadAll(io.LimitReader(resp.Body, tokenResponseLimit))
@@ -467,7 +469,7 @@ func (c *Client) requestSkypeToken(ctx context.Context, bearer string) error {
 
 	resp, err := c.http.Do(req)
 	if err != nil {
-		return fmt.Errorf("authz: %w", withoutURL(err))
+		return fmt.Errorf("authz: %w", withoutURL(&c.log, err))
 	}
 	defer resp.Body.Close()
 
@@ -637,7 +639,7 @@ func StartDeviceCode(ctx context.Context, httpClient *http.Client, tenant string
 
 	resp, err := httpClient.Do(req)
 	if err != nil {
-		return nil, fmt.Errorf("devicecode: %w", withoutURL(err))
+		return nil, fmt.Errorf("devicecode: %w", withoutURL(zerolog.Ctx(ctx), err))
 	}
 	defer resp.Body.Close()
 
@@ -700,7 +702,7 @@ func PollDeviceCode(ctx context.Context, httpClient *http.Client, tenant string,
 
 		resp, err := httpClient.Do(req)
 		if err != nil {
-			return nil, fmt.Errorf("device code token: %w", withoutURL(err))
+			return nil, fmt.Errorf("device code token: %w", withoutURL(zerolog.Ctx(ctx), err))
 		}
 		body, _ := io.ReadAll(io.LimitReader(resp.Body, tokenResponseLimit))
 		resp.Body.Close()
@@ -1004,7 +1006,7 @@ func ExchangeAuthCode(ctx context.Context, httpClient *http.Client, tenant strin
 	req.Header.Set("Accept", "application/json")
 	resp, err := httpClient.Do(req)
 	if err != nil {
-		return nil, fmt.Errorf("code exchange: %w", withoutURL(err))
+		return nil, fmt.Errorf("code exchange: %w", withoutURL(zerolog.Ctx(ctx), err))
 	}
 	defer resp.Body.Close()
 	body, err := io.ReadAll(io.LimitReader(resp.Body, tokenResponseLimit+1))

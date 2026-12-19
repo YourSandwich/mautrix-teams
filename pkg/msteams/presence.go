@@ -210,7 +210,7 @@ func (c *Client) presenceAnswer(ctx context.Context, method, path string, body a
 	req.Header.Set("x-ms-endpoint-id", c.trouterEndpointID())
 	resp, err := c.http.Do(req)
 	if err != nil {
-		return nil, withoutURL(err)
+		return nil, withoutURL(&c.log, err)
 	}
 	defer resp.Body.Close()
 	if resp.StatusCode >= 300 {

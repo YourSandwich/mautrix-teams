@@ -668,7 +668,7 @@ func (call *Call) send(ctx context.Context, method, url, messageID string, migra
 	}
 	resp, err := call.c.http.Do(req)
 	if err != nil {
-		return nil, withoutURL(err)
+		return nil, withoutURL(&call.c.log, err)
 	}
 	defer resp.Body.Close()
 	data, _ := io.ReadAll(io.LimitReader(resp.Body, 1<<20))

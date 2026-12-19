@@ -19,9 +19,6 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"net"
-	"net/url"
-	"os"
 	"sync"
 	"time"
 
@@ -29,6 +26,8 @@ import (
 	"maunium.net/go/mautrix"
 	"maunium.net/go/mautrix/event"
 	"maunium.net/go/mautrix/id"
+
+	"go.mau.fi/mautrix-teams/pkg/internal/errclass"
 )
 
 // Element Call's defaults: the homeserver sends the leave 10 s after the last
@@ -158,7 +157,7 @@ func (m *Member) warn(err error, msg string) {
 func LogError(err error) error {
 	var httpErr mautrix.HTTPError
 	if !errors.As(err, &httpErr) || httpErr.Response == nil {
-		return withoutURL(err)
+		return errclass.WithoutURL(err)
 	}
 	text := fmt.Sprintf("HTTP %d", httpErr.Response.StatusCode)
 	switch {
@@ -167,54 +166,5 @@ func LogError(err error) error {
 	case httpErr.Message != "":
 		text = fmt.Sprintf("%s (%s)", httpErr.Message, text)
 	}
-	return &classError{text: text, cause: err}
+	return errclass.New(text, err)
 }
-
-// withoutURL is a request's transport error without the address *url.Error writes into its text; what failed stays
-// wrapped for errors.Is and errors.As.
-func withoutURL(err error) error {
-	var ue *url.Error
-	if !errors.As(err, &ue) {
-		return err
-	}
-	return &classError{text: ue.Op + ": " + causeClass(ue.Err), cause: err}
-}
-
-// causeClass names a transport failure without the address or host name a dial or lookup error writes.
-func causeClass(err error) string {
-	var dnsErr *net.DNSError
-	if errors.As(err, &dnsErr) {
-		switch {
-		case dnsErr.IsNotFound:
-			return "lookup: no such host"
-		case dnsErr.IsTimeout:
-			return "lookup: timeout"
-		case dnsErr.IsTemporary:
-			return "lookup: temporary failure"
-		}
-		return "lookup: failed"
-	}
-	var opErr *net.OpError
-	if !errors.As(err, &opErr) {
-		return err.Error()
-	}
-	text := opErr.Op + " " + opErr.Net
-	var sysErr *os.SyscallError
-	switch {
-	case errors.As(opErr.Err, &sysErr) && sysErr.Err != nil:
-		return text + ": " + sysErr.Err.Error()
-	case opErr.Err != nil:
-		return text + ": " + opErr.Err.Error()
-	}
-	return text
-}
-
-// classError is an error whose text names only its class; Unwrap keeps the whole error for errors.Is and errors.As.
-type classError struct {
-	text  string
-	cause error
-}
-
-func (e *classError) Error() string { return e.text }
-
-func (e *classError) Unwrap() error { return e.cause }

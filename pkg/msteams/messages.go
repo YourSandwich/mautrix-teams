@@ -641,7 +641,7 @@ func (c *Client) uploadAMS(ctx context.Context, threadID, name, contentType stri
 	req.Header.Set("Content-Type", "application/json")
 	resp, err := c.http.Do(req)
 	if err != nil {
-		return nil, fmt.Errorf("ams register: %w", withoutURL(err))
+		return nil, fmt.Errorf("ams register: %w", withoutURL(&c.log, err))
 	}
 	body, _ := io.ReadAll(io.LimitReader(resp.Body, 4096))
 	resp.Body.Close()
@@ -753,7 +753,7 @@ func (c *Client) fetchAMS(ctx context.Context, attachmentURL, skype string, limi
 	req.Header.Set("User-Agent", c.cfg.UserAgent)
 	resp, err := c.http.Do(req)
 	if err != nil {
-		return nil, "", fmt.Errorf("ams fetch: %w", withoutURL(err))
+		return nil, "", fmt.Errorf("ams fetch: %w", withoutURL(&c.log, err))
 	}
 	defer resp.Body.Close()
 	if resp.StatusCode == http.StatusUnauthorized && authed {
@@ -925,7 +925,7 @@ func (c *Client) fetchSharedFileViaGraph(ctx context.Context, f SharedFile) ([]b
 	// must drop Authorization on that cross-host hop, which net/http does.
 	resp, err := c.http.Do(req)
 	if err != nil {
-		return nil, "", fmt.Errorf("graph shares: %w", withoutURL(err))
+		return nil, "", fmt.Errorf("graph shares: %w", withoutURL(&c.log, err))
 	}
 	defer resp.Body.Close()
 	return c.readDownload(resp, "graph shares", maxDownloadSize)
@@ -952,7 +952,7 @@ func (c *Client) fetchSharePointFile(ctx context.Context, f SharedFile) ([]byte,
 	req.Header.Set("User-Agent", c.cfg.UserAgent)
 	resp, err := c.http.Do(req)
 	if err != nil {
-		return nil, "", fmt.Errorf("sharepoint fetch: %w", withoutURL(err))
+		return nil, "", fmt.Errorf("sharepoint fetch: %w", withoutURL(&c.log, err))
 	}
 	defer resp.Body.Close()
 	return c.readDownload(resp, "sharepoint fetch", maxDownloadSize)

@@ -109,7 +109,7 @@ func (c *Client) listTeamsRequest(ctx context.Context, endpoint string) ([]byte,
 	req.Header.Set("User-Agent", c.cfg.UserAgent)
 	resp, err := c.http.Do(req)
 	if err != nil {
-		return nil, fmt.Errorf("ListTeams: %w", withoutURL(err))
+		return nil, fmt.Errorf("ListTeams: %w", withoutURL(&c.log, err))
 	}
 	defer resp.Body.Close()
 	body, _ := io.ReadAll(io.LimitReader(resp.Body, 4*1024*1024))
@@ -468,7 +468,7 @@ func (c *Client) fetchPicture(ctx context.Context, path string) ([]byte, string,
 
 	resp, err := c.http.Do(req)
 	if err != nil {
-		return nil, "", fmt.Errorf("picture fetch: %w", withoutURL(err))
+		return nil, "", fmt.Errorf("picture fetch: %w", withoutURL(&c.log, err))
 	}
 	defer resp.Body.Close()
 	if resp.StatusCode == http.StatusNotFound {
@@ -533,7 +533,7 @@ func (c *Client) SearchUsers(ctx context.Context, query string) ([]User, error) 
 	req.Header.Set("Referer", "https://teams.microsoft.com/")
 	resp, err := c.http.Do(req)
 	if err != nil {
-		return nil, fmt.Errorf("substrate search: %w", withoutURL(err))
+		return nil, fmt.Errorf("substrate search: %w", withoutURL(&c.log, err))
 	}
 	defer resp.Body.Close()
 	if resp.StatusCode == http.StatusUnauthorized {
@@ -589,7 +589,7 @@ func (c *Client) FetchPersonCard(ctx context.Context, mri string) (*User, error)
 	req.Header.Set("Accept", "application/json")
 	resp, err := c.http.Do(req)
 	if err != nil {
-		return nil, fmt.Errorf("loki person: %w", withoutURL(err))
+		return nil, fmt.Errorf("loki person: %w", withoutURL(&c.log, err))
 	}
 	defer resp.Body.Close()
 	if resp.StatusCode == http.StatusUnauthorized {

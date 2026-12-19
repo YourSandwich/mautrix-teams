@@ -25,6 +25,7 @@ import (
 	"net/url"
 	"strconv"
 	"strings"
+	"syscall"
 	"testing"
 	"time"
 
@@ -383,6 +384,42 @@ func TestBearerErrorsNameNeitherTheFileNorTheAnswer(t *testing.T) {
 			t.Errorf("status 403: error %v is not ErrForbidden", err)
 		case status > 0 && status != http.StatusForbidden && !strings.Contains(err.Error(), strconv.Itoa(status)):
 			t.Errorf("status %d: error %v does not name the status", status, err)
+		}
+	}
+}
+
+func TestARefusedRequestNamesTheCauseNotTheAddress(t *testing.T) {
+	closed := httptest.NewServer(http.NotFoundHandler())
+	closed.Close()
+	addr := closed.Listener.Addr().String()
+	toClosed := &http.Client{Transport: roundTripFunc(func(r *http.Request) (*http.Response, error) {
+		r = r.Clone(r.Context())
+		r.URL.Scheme, r.URL.Host = "http", addr
+		return http.DefaultTransport.RoundTrip(r)
+	})}
+	for _, row := range []struct {
+		want string
+		call func(ctx context.Context, log zerolog.Logger) error
+	}{
+		{"Get: dial tcp: connection refused", func(ctx context.Context, log zerolog.Logger) error {
+			c := newTestClient(t)
+			c.log = log
+			return c.doJSON(ctx, http.MethodGet, closed.URL+"/private-path-61c0", AuthNone, nil, nil)
+		}},
+		{"devicecode: Post: dial tcp: connection refused", func(ctx context.Context, log zerolog.Logger) error {
+			_, err := StartDeviceCode(log.WithContext(ctx), toClosed, "private-tenant-61c0", false)
+			return err
+		}},
+	} {
+		logged := new(bytes.Buffer)
+		err := row.call(context.Background(), zerolog.New(logged))
+		switch {
+		case err == nil || err.Error() != row.want:
+			t.Errorf("error %v, want %q", err, row.want)
+		case !errors.Is(err, syscall.ECONNREFUSED):
+			t.Errorf("error %v does not unwrap to the refusal", err)
+		case len(aboveDebug(t, logged)) > 0 || !strings.Contains(logged.String(), addr):
+			t.Errorf("%s: logged %q, want the address on debug lines only", row.want, logged.String())
 		}
 	}
 }

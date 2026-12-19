@@ -141,7 +141,7 @@ func (c *Client) trouterRegisterOnce(ctx context.Context, endpoint string) (*tro
 
 	resp, err := c.http.Do(req)
 	if err != nil {
-		return nil, fmt.Errorf("trouter /v4/a: %w", withoutURL(err))
+		return nil, fmt.Errorf("trouter /v4/a: %w", withoutURL(&c.log, err))
 	}
 	defer resp.Body.Close()
 	body, _ := io.ReadAll(io.LimitReader(resp.Body, 65536))
@@ -188,7 +188,7 @@ func (c *Client) trouterSession(ctx context.Context, info *trouterInfo, endpoint
 
 	resp, err := c.http.Do(req)
 	if err != nil {
-		return "", fmt.Errorf("socket.io session: %w", withoutURL(err))
+		return "", fmt.Errorf("socket.io session: %w", withoutURL(&c.log, err))
 	}
 	defer resp.Body.Close()
 	body, _ := io.ReadAll(io.LimitReader(resp.Body, 4096))
@@ -1389,7 +1389,7 @@ func (c *Client) trouterRegisterTransports(ctx context.Context, surl, endpoint s
 		req.Header.Set("User-Agent", c.cfg.UserAgent)
 		resp, err := c.http.Do(req)
 		if err != nil {
-			err = withoutURL(err)
+			err = withoutURL(&c.log, err)
 			c.log.Warn().Err(err).Str("app", app.appID).Msg("Trouter registrar request failed")
 			fail(app, err)
 			continue

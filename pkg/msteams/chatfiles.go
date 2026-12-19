@@ -268,7 +268,7 @@ func (c *Client) bearerRequest(ctx context.Context, method, endpoint, token stri
 func (c *Client) doBearerJSON(req *http.Request, out any) error {
 	resp, err := c.http.Do(req)
 	if err != nil {
-		return withoutURL(err)
+		return withoutURL(&c.log, err)
 	}
 	defer resp.Body.Close()
 	if resp.StatusCode >= 400 {
