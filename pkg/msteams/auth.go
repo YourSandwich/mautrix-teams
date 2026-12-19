@@ -213,7 +213,7 @@ func (c *Client) refreshScope(ctx context.Context, scope, tenantOverride string,
 	req.Header.Set("Accept", "application/json")
 	resp, err := c.http.Do(req)
 	if err != nil {
-		return nil, err
+		return nil, fmt.Errorf("token endpoint: %w", withoutURL(err))
 	}
 	defer resp.Body.Close()
 	body, _ := io.ReadAll(io.LimitReader(resp.Body, tokenResponseLimit))
@@ -236,7 +236,7 @@ func (c *Client) refreshScope(ctx context.Context, scope, tenantOverride string,
 			c.tokenLock.Unlock()
 			return nil, ErrTokenInvalid
 		}
-		return nil, fmt.Errorf("token endpoint: %s: %s", out.Error, out.ErrorDesc)
+		return nil, fmt.Errorf("token endpoint: %w", signInRefused(out.Error, out.ErrorDesc))
 	}
 	return &out, nil
 }
@@ -467,7 +467,7 @@ func (c *Client) requestSkypeToken(ctx context.Context, bearer string) error {
 
 	resp, err := c.http.Do(req)
 	if err != nil {
-		return err
+		return fmt.Errorf("authz: %w", withoutURL(err))
 	}
 	defer resp.Body.Close()
 
@@ -476,7 +476,7 @@ func (c *Client) requestSkypeToken(ctx context.Context, bearer string) error {
 	}
 	if resp.StatusCode >= 400 {
 		body, _ := io.ReadAll(io.LimitReader(resp.Body, 2048))
-		return fmt.Errorf("authz: %d %s", resp.StatusCode, string(body))
+		return c.statusRefusal("authz", resp.StatusCode, body)
 	}
 	var out authzResponse
 	if err := json.NewDecoder(resp.Body).Decode(&out); err != nil {
@@ -637,13 +637,13 @@ func StartDeviceCode(ctx context.Context, httpClient *http.Client, tenant string
 
 	resp, err := httpClient.Do(req)
 	if err != nil {
-		return nil, err
+		return nil, fmt.Errorf("devicecode: %w", withoutURL(err))
 	}
 	defer resp.Body.Close()
 
 	body, _ := io.ReadAll(io.LimitReader(resp.Body, 8192))
 	if resp.StatusCode >= 400 {
-		return nil, fmt.Errorf("devicecode: %d %s", resp.StatusCode, string(body))
+		return nil, fmt.Errorf("devicecode: status %d", resp.StatusCode)
 	}
 	var out DeviceCodeResponse
 	if err := json.Unmarshal(body, &out); err != nil {
@@ -700,7 +700,7 @@ func PollDeviceCode(ctx context.Context, httpClient *http.Client, tenant string,
 
 		resp, err := httpClient.Do(req)
 		if err != nil {
-			return nil, err
+			return nil, fmt.Errorf("device code token: %w", withoutURL(err))
 		}
 		body, _ := io.ReadAll(io.LimitReader(resp.Body, tokenResponseLimit))
 		resp.Body.Close()
@@ -730,7 +730,7 @@ func PollDeviceCode(ctx context.Context, httpClient *http.Client, tenant string,
 		case "authorization_declined", "access_denied":
 			return nil, ErrDeviceCodeDeclined
 		default:
-			return nil, fmt.Errorf("token endpoint: %s: %s", tok.Error, tok.ErrorDesc)
+			return nil, fmt.Errorf("token endpoint: %w", signInRefused(tok.Error, tok.ErrorDesc))
 		}
 	}
 }
@@ -1004,7 +1004,7 @@ func ExchangeAuthCode(ctx context.Context, httpClient *http.Client, tenant strin
 	req.Header.Set("Accept", "application/json")
 	resp, err := httpClient.Do(req)
 	if err != nil {
-		return nil, err
+		return nil, fmt.Errorf("code exchange: %w", withoutURL(err))
 	}
 	defer resp.Body.Close()
 	body, err := io.ReadAll(io.LimitReader(resp.Body, tokenResponseLimit+1))

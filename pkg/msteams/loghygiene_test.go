@@ -288,6 +288,43 @@ func TestTrouterRequestErrorsNameNeitherTheAddressNorTheAnswer(t *testing.T) {
 	}
 }
 
+func TestSignInErrorsNameNeitherTheAddressNorTheAnswer(t *testing.T) {
+	const refusal = `{"error":"invalid_request","error_description":"AADSTS90002: private-desc-31c7 for a@private-31c7.example"}`
+	answering := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		w.WriteHeader(http.StatusBadRequest)
+		_, _ = w.Write([]byte(refusal))
+	}))
+	defer answering.Close()
+	closed := httptest.NewServer(http.NotFoundHandler())
+	closed.Close()
+	for _, srv := range []*httptest.Server{answering, closed} {
+		addr := srv.Listener.Addr().String()
+		redirected := &http.Client{Transport: roundTripFunc(func(r *http.Request) (*http.Response, error) {
+			r = r.Clone(r.Context())
+			r.URL.Scheme, r.URL.Host = "http", addr
+			return http.DefaultTransport.RoundTrip(r)
+		})}
+		logged := new(bytes.Buffer)
+		c := redirectedClient(t, logged, addr)
+		c.refresh = "refresh-value"
+		c.tokenEndpointForTest, c.authzURLForTest = "https://login.example/private-31c7/token", "https://authz.example/private-31c7"
+		_, refreshErr := c.refreshScope(context.Background(), "https://private-31c7.example/.default", "", false)
+		skypeErr := c.requestSkypeToken(context.Background(), "bearer-value")
+		_, startErr := StartDeviceCode(context.Background(), redirected, "00000000-0000-0000-0000-0000000000aa", false)
+		_, pollErr := PollDeviceCode(context.Background(), redirected, "00000000-0000-0000-0000-0000000000aa", false, "device-code", time.Millisecond)
+		_, exchangeErr := ExchangeAuthCode(context.Background(), redirected, "00000000-0000-0000-0000-0000000000aa", false, "code", "verifier")
+		for name, err := range map[string]error{"scope refresh": refreshErr, "skype token": skypeErr, "device code": startErr,
+			"device code poll": pollErr, "code exchange": exchangeErr} {
+			if err == nil || strings.Contains(err.Error(), "://") || strings.Contains(err.Error(), "31c7") {
+				t.Errorf("%s via %s: error %v, want neither an address nor the answer", name, addr, err)
+			}
+		}
+		if srv == answering && !strings.Contains(refreshErr.Error(), "invalid_request (AADSTS90002)") {
+			t.Errorf("the scope refresh's error %v lost the error's name or code", refreshErr)
+		}
+	}
+}
+
 func TestBearerErrorsNameNeitherTheFileNorTheAnswer(t *testing.T) {
 	const name, answer = "private-name-4e1a.pdf", "private-answer-6d0c"
 	closed := httptest.NewServer(http.NotFoundHandler())
