@@ -668,15 +668,16 @@ func (call *Call) send(ctx context.Context, method, url, messageID string, migra
 	}
 	resp, err := call.c.http.Do(req)
 	if err != nil {
-		return nil, err
+		return nil, withoutURL(err)
 	}
 	defer resp.Body.Close()
 	data, _ := io.ReadAll(io.LimitReader(resp.Body, 1<<20))
 	if resp.StatusCode == http.StatusUnauthorized {
-		return nil, fmt.Errorf("%w: %s", ErrTokenExpired, data)
+		call.c.log.Debug().Str("body", loggableBody(data)).Msg("A call request was refused for its token")
+		return nil, ErrTokenExpired
 	}
 	if resp.StatusCode >= 300 {
-		return nil, fmt.Errorf("%d %s", resp.StatusCode, data)
+		return nil, call.c.statusRefusal("call request", resp.StatusCode, data)
 	}
 	if out != nil && len(data) > 0 {
 		if err := json.Unmarshal(data, out); err != nil {

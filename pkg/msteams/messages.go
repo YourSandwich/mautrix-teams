@@ -641,7 +641,7 @@ func (c *Client) uploadAMS(ctx context.Context, threadID, name, contentType stri
 	req.Header.Set("Content-Type", "application/json")
 	resp, err := c.http.Do(req)
 	if err != nil {
-		return nil, err
+		return nil, fmt.Errorf("ams register: %w", withoutURL(err))
 	}
 	body, _ := io.ReadAll(io.LimitReader(resp.Body, 4096))
 	resp.Body.Close()

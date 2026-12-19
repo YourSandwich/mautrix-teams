@@ -122,7 +122,7 @@ func (c *Client) sendJSON(ctx context.Context, method, url string, auth AuthKind
 	}
 	resp, err := c.http.Do(req)
 	if err != nil {
-		return nil, err
+		return nil, withoutURL(err)
 	}
 	defer resp.Body.Close()
 

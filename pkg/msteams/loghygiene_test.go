@@ -325,6 +325,41 @@ func TestSignInErrorsNameNeitherTheAddressNorTheAnswer(t *testing.T) {
 	}
 }
 
+func TestRequestErrorsNameNeitherTheAddressNorTheAnswer(t *testing.T) {
+	const answer = "private-answer-6e2f"
+	closed := httptest.NewServer(http.NotFoundHandler())
+	closed.Close()
+	for _, status := range []int{http.StatusBadRequest, http.StatusInternalServerError, http.StatusUnauthorized, 0} {
+		addr := closed.Listener.Addr().String()
+		if status != 0 {
+			srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+				w.WriteHeader(status)
+				_, _ = w.Write([]byte(answer))
+			}))
+			defer srv.Close()
+			addr = srv.Listener.Addr().String()
+		}
+		logged := new(bytes.Buffer)
+		c := redirectedClient(t, logged, addr)
+		c.ic3Auth = &Token{Value: "ic3-value", ExpiresAt: time.Now().Add(time.Hour)}
+		call := &Call{c: c, surl: "https://t/s/", endpointID: "ep-1"}
+		_, callErr := call.send(context.Background(), http.MethodPost, "https://calls.example/private-path-6e2f", "msg-1", false, []byte("{}"), nil)
+		errs := map[string]error{"call": callErr}
+		if status == 0 {
+			errs["teams api"] = c.doJSON(context.Background(), http.MethodGet, "https://teams.example/private-path-6e2f", AuthNone, nil, nil)
+			_, errs["ams upload"] = c.uploadAMS(context.Background(), "19:private-6e2f@thread.v2", "a.png", "image/png", []byte("x"), "skype-value")
+		}
+		for name, err := range errs {
+			if err == nil || strings.Contains(err.Error(), "://") || strings.Contains(err.Error(), "6e2f") {
+				t.Errorf("%s, status %d: error %v, want neither an address nor the answer", name, status, err)
+			}
+		}
+		if status == http.StatusUnauthorized && !errors.Is(callErr, ErrTokenExpired) {
+			t.Errorf("status 401: the call's error %v is not ErrTokenExpired", callErr)
+		}
+	}
+}
+
 func TestBearerErrorsNameNeitherTheFileNorTheAnswer(t *testing.T) {
 	const name, answer = "private-name-4e1a.pdf", "private-answer-6d0c"
 	closed := httptest.NewServer(http.NotFoundHandler())
