@@ -47,7 +47,10 @@ func (b r1dBreak) Read(p []byte) (int, error) {
 }
 
 func TestR1dAFailedAnswerNamesNoServiceDetail(t *testing.T) {
-	var syntaxErr *json.SyntaxError
+	var (
+		syntaxErr *json.SyntaxError
+		typeErr   *json.UnmarshalTypeError
+	)
 	for _, c := range []struct {
 		name, class string
 		answer      r1dAnswer
@@ -62,6 +65,9 @@ func TestR1dAFailedAnswerNamesNoServiceDetail(t *testing.T) {
 		{"an answer that is no JSON", "the service's answer is not the expected JSON",
 			r1dAnswer{http.StatusOK, strings.NewReader("<html>" + r1cHost + "</html>")},
 			func(err error) bool { return errors.As(err, &syntaxErr) }},
+		{"an answer of the wrong JSON type", "the service's answer is not the expected JSON",
+			r1dAnswer{http.StatusOK, strings.NewReader(`{"url":5,"jwt":"` + r1cHost + `"}`)},
+			func(err error) bool { return errors.As(err, &typeErr) }},
 	} {
 		t.Run(c.name, func(t *testing.T) {
 			logged, err := r1cToken(context.Background(), &http.Client{Transport: c.answer}, "https://"+r1cHost+"/lk/")
