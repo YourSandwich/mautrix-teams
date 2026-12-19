@@ -201,6 +201,11 @@ Versioning](https://semver.org/spec/v2.0.0.html).
 - A message or edit sent from Matrix is now recognised as the bridge's own even
   when Teams echoes it back before answering the send; such an early echo used
   to be taken as a new message or edit from Teams.
+- The bridge no longer uploads its network icon again at every start when its
+  working folder cannot be written, such as for a service started in `/`: the
+  icon's cache now falls back to the user cache folder and then the temp
+  folder, and a write that no folder takes is logged with the paths it tried
+  (#10, thanks to @jostreff).
 
 ### Security
 
