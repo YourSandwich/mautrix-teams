@@ -179,8 +179,15 @@ type callMember struct {
 func (m *callMember) leave(ctx context.Context) {
 	m.room.Disconnect()
 	if err := m.member.Leave(ctx); err != nil {
-		zerolog.Ctx(ctx).Warn().Err(err).Msg("Failed to end the call membership of a Teams participant")
+		warnMatrix(zerolog.Ctx(ctx), err, "Failed to end the call membership of a Teams participant")
 	}
+}
+
+// warnMatrix logs a failed Matrix request by its class alone (matrixrtc.LogError), and the whole error on a debug
+// line after it.
+func warnMatrix(log *zerolog.Logger, err error, msg string) {
+	log.Warn().Err(matrixrtc.LogError(err)).Msg(msg)
+	log.Debug().Err(err).Msg(msg)
 }
 
 // callGhost returns the intent of a Teams user's ghost, joined to the room.
@@ -290,7 +297,8 @@ func (t *TeamsClient) syncCallMembers(bc *bridgedCall, roster []msteams.Particip
 			var err error
 			if m, err = t.joinCallMember(bc, p.MRI); err != nil {
 				if bc.ctx.Err() == nil {
-					zerolog.Ctx(bc.ctx).Warn().Err(err).Str("participant", p.MRI).Msg("Failed to show a Teams participant in the call")
+					warnMatrix(zerolog.Ctx(bc.ctx), err, "Failed to show a Teams participant in the call")
+					zerolog.Ctx(bc.ctx).Debug().Str("participant", p.MRI).Msg("The Teams participant not shown in the call")
 				}
 				continue
 			}
@@ -327,13 +335,13 @@ func (t *TeamsClient) showLobby(bc *bridgedCall, waiting []msteams.Participant, 
 		content := &event.Content{Parsed: &event.MessageEventContent{MsgType: event.MsgNotice, Body: text}}
 		resp, err := t.Main.br.Bot.SendMessage(ctx, bc.roomID, event.EventMessage, content, nil)
 		if err != nil {
-			zerolog.Ctx(ctx).Warn().Err(err).Msg("Failed to show who waits in the lobby")
+			warnMatrix(zerolog.Ctx(ctx), err, "Failed to show who waits in the lobby")
 			continue
 		}
 		for _, key := range []string{admitKey, denyKey} {
 			reaction := &event.Content{Parsed: &event.ReactionEventContent{RelatesTo: event.RelatesTo{Type: event.RelAnnotation, EventID: resp.EventID, Key: key}}}
 			if _, err := t.Main.br.Bot.SendMessage(ctx, bc.roomID, event.EventReaction, reaction, nil); err != nil {
-				zerolog.Ctx(ctx).Warn().Err(err).Msg("Failed to put a reaction to click on a lobby notice")
+				warnMatrix(zerolog.Ctx(ctx), err, "Failed to put a reaction to click on a lobby notice")
 			}
 		}
 		lobby[p.MRI] = resp.EventID
@@ -351,7 +359,7 @@ func (t *TeamsClient) showLobby(bc *bridgedCall, waiting []msteams.Participant, 
 		t.liveCallsLock.Unlock()
 		redaction := &event.Content{Parsed: &event.RedactionEventContent{Redacts: notice}}
 		if _, err := t.Main.br.Bot.SendMessage(ctx, bc.roomID, event.EventRedaction, redaction, nil); err != nil {
-			zerolog.Ctx(ctx).Warn().Err(err).Msg("Failed to take down a lobby notice")
+			warnMatrix(zerolog.Ctx(ctx), err, "Failed to take down a lobby notice")
 		}
 	}
 }

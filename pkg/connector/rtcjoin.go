@@ -253,7 +253,8 @@ func (t *TeamsClient) connectBridgedCall(live *liveCall, bc *bridgedCall) (*mste
 		return nil, fmt.Errorf("set up media: %w", err)
 	}
 	if peer {
-		zerolog.Ctx(ctx).Info().Str("candidates", leg.Candidates()).Msg("Gathered media for a one-to-one call")
+		zerolog.Ctx(ctx).Info().Str("candidate_types", leg.CandidateTypes()).Msg("Gathered media for a one-to-one call")
+		zerolog.Ctx(ctx).Debug().Str("candidates", leg.Candidates()).Msg("The one-to-one call's media candidates")
 	}
 	bc.onClose(func() { _ = leg.Close() })
 	var call *msteams.Call
@@ -297,13 +298,15 @@ func (t *TeamsClient) connectBridgedCall(live *liveCall, bc *bridgedCall) (*mste
 	connectCtx, cancel := context.WithTimeout(ctx, 15*time.Second)
 	defer cancel()
 	if err := leg.Connect(connectCtx, remote, controlling); err != nil {
+		zerolog.Ctx(ctx).Debug().Str("candidates", leg.Candidates()).Strs("remote", teamsmedia.Describe(remote)).Msg("The call's media did not connect")
 		return nil, fmt.Errorf("connect meeting media: %w", err)
 	}
 	zerolog.Ctx(ctx).Debug().Strs("remote", teamsmedia.Describe(remote)).Str("codec", leg.Codec()).Msg("Teams's side of the call's media")
 	if leg.Codec() != "opus" {
 		return nil, fmt.Errorf("teams chose %s audio; only opus is bridged", leg.Codec())
 	}
-	zerolog.Ctx(ctx).Info().Str("route", leg.Route()).Msg("Connected the call's media")
+	zerolog.Ctx(ctx).Info().Str("route_kind", leg.RouteKind()).Msg("Connected the call's media")
+	zerolog.Ctx(ctx).Debug().Str("route", leg.Route()).Msg("The call's media route")
 	bc.leg.Store(leg)
 	go t.followRenegotiations(bc, call)
 	go pumpToLiveKit(bc)
@@ -588,7 +591,7 @@ func (t *TeamsClient) endBridgedCall(ctx context.Context, roomID id.RoomID, over
 	}
 	if takeDown != nil {
 		if err := takeDown.Leave(ctx); err != nil {
-			zerolog.Ctx(ctx).Warn().Err(err).Msg("Failed to take down the call")
+			warnMatrix(zerolog.Ctx(ctx), err, "Failed to take down the call")
 		}
 	}
 }

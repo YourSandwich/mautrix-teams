@@ -82,6 +82,64 @@ func TestAudioLegLoopback(t *testing.T) {
 	}
 }
 
+func TestAudioLegNamesCandidateTypesWithoutAddresses(t *testing.T) {
+	ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
+	defer cancel()
+	cfg := Config{includeLoopback: true}
+	caller, err := NewAudioLeg(ctx, cfg)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer caller.Close()
+	callee, err := NewAudioLeg(ctx, cfg)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer callee.Close()
+	errs := make(chan error, 2)
+	go func() { errs <- caller.Connect(ctx, callee.SDP(), true) }()
+	go func() { errs <- callee.Connect(ctx, caller.SDP(), false) }()
+	for range 2 {
+		if err := <-errs; err != nil {
+			t.Fatalf("connect: %v", err)
+		}
+	}
+	for _, c := range []struct{ name, types, full string }{
+		{"candidates", caller.CandidateTypes(), caller.Candidates()},
+		{"route", caller.RouteKind(), caller.Route()},
+	} {
+		if !strings.Contains(c.types, "host") || strings.ContainsAny(c.types, ".:") {
+			t.Errorf("%s without addresses names an address or no host type", c.name)
+		}
+		if !strings.Contains(c.full, ":") {
+			t.Errorf("%s with addresses names no address", c.name)
+		}
+	}
+}
+
+func TestFailedConnectNamesCandidateTypesWithoutAddresses(t *testing.T) {
+	cfg := Config{includeLoopback: true}
+	caller, err := NewAudioLeg(context.Background(), cfg)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer caller.Close()
+	callee, err := NewAudioLeg(context.Background(), cfg)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer callee.Close()
+	canceled, cancel := context.WithCancel(context.Background())
+	cancel()
+	err = caller.Connect(canceled, callee.SDP(), true)
+	if err == nil {
+		t.Fatal("connected with a canceled context")
+	}
+	if !strings.Contains(err.Error(), "ours: host") || strings.Contains(err.Error(), "127.0.0.1") {
+		t.Errorf("the ice error names an address or no candidate type")
+	}
+}
+
 func TestAudioLegDoneClosesWithLeg(t *testing.T) {
 	leg, err := NewAudioLeg(context.Background(), Config{})
 	if err != nil {

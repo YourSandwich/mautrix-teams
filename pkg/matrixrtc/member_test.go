@@ -16,17 +16,24 @@
 package matrixrtc
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
+	"errors"
 	"io"
+	"net"
 	"net/http"
 	"net/http/httptest"
+	"net/url"
+	"os"
 	"slices"
 	"strings"
 	"sync"
+	"syscall"
 	"testing"
 	"time"
 
+	"github.com/rs/zerolog"
 	"maunium.net/go/mautrix"
 	"maunium.net/go/mautrix/event"
 )
@@ -164,6 +171,84 @@ func TestJoinWithoutDelayedEvents(t *testing.T) {
 	defer f.mu.Unlock()
 	if n := len(f.requests); n != 3 || !strings.HasPrefix(f.requests[2], "PUT ") || len(f.bodies[2]) != 0 {
 		t.Errorf("requests %v, last body %v", f.requests, f.bodies[n-1])
+	}
+}
+
+// joinRefusedDelay joins through a homeserver that refuses delayed events, logging at level, and returns the log.
+func joinRefusedDelay(t *testing.T, level zerolog.Level) string {
+	t.Helper()
+	var out bytes.Buffer
+	ctx := zerolog.New(&out).Level(level).WithContext(context.Background())
+	m, err := Join(ctx, newTestClient(t, &fakeHomeserver{}), "!room:hs", "@ghost:hs", "TEAMSCALL", Transport{Type: "livekit", ServiceURL: "https://hs/"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	_ = m.Leave(context.Background())
+	return out.String()
+}
+
+func TestMemberWarningNamesTheMemberAtDebugOnly(t *testing.T) {
+	for _, tc := range []struct {
+		level  zerolog.Level
+		wantID bool
+	}{{zerolog.InfoLevel, false}, {zerolog.DebugLevel, true}} {
+		logged := joinRefusedDelay(t, tc.level)
+		if !strings.Contains(logged, `"level":"warn"`) || !strings.Contains(logged, "Homeserver refused a delayed leave") {
+			t.Errorf("%s: no warning for the refused delayed leave: %s", tc.level, logged)
+		}
+		if strings.Contains(logged, `"member":"@ghost:hs"`) != tc.wantID {
+			t.Errorf("%s: the member field in the log is %v, want %v: %s", tc.level, !tc.wantID, tc.wantID, logged)
+		}
+		if !tc.wantID && strings.Contains(logged, "@ghost:hs") {
+			t.Errorf("%s: the member's id is in the log: %s", tc.level, logged)
+		}
+	}
+}
+
+func TestMemberWarningKeepsTheHomeserversTextAtDebug(t *testing.T) {
+	for _, tc := range []struct {
+		level    zerolog.Level
+		wantText bool
+	}{{zerolog.InfoLevel, false}, {zerolog.DebugLevel, true}} {
+		logged := joinRefusedDelay(t, tc.level)
+		if !strings.Contains(logged, `{"level":"warn","room_id":"!room:hs","error":"M_UNRECOGNIZED (HTTP 400)","message"`) {
+			t.Errorf("%s: no warning naming the errcode and status alone: %s", tc.level, logged)
+		}
+		if strings.Contains(logged, "(HTTP 400): no") != tc.wantText {
+			t.Errorf("%s: the homeserver's text in the log is %v, want %v: %s", tc.level, !tc.wantText, tc.wantText, logged)
+		}
+	}
+}
+
+func TestLogErrorNamesOnlyTheClass(t *testing.T) {
+	request := func(cause error) error {
+		return mautrix.HTTPError{Message: "request error", WrappedError: &url.Error{
+			Op: "Put", URL: "https://hs.private.example/_matrix/client/v3/rooms/!r:hs/state/m.call/_@alice:hs_D", Err: cause,
+		}}
+	}
+	refused := &net.OpError{Op: "dial", Net: "tcp", Addr: &net.TCPAddr{IP: net.IPv4(192, 0, 2, 7), Port: 8448},
+		Err: &os.SyscallError{Syscall: "connect", Err: syscall.ECONNREFUSED}}
+	for _, c := range []struct {
+		err  error
+		want string
+	}{
+		{mautrix.HTTPError{Response: &http.Response{StatusCode: 403}, RespError: &mautrix.RespError{ErrCode: "M_FORBIDDEN", Err: "alice may not"}}, "M_FORBIDDEN (HTTP 403)"},
+		{mautrix.HTTPError{Response: &http.Response{StatusCode: 502}, ResponseBody: "<p>alice</p>"}, "HTTP 502"},
+		{mautrix.HTTPError{Response: &http.Response{StatusCode: 200}, Message: "failed to unmarshal response body", ResponseBody: "alice"}, "failed to unmarshal response body (HTTP 200)"},
+		{request(refused), "Put: dial tcp: connection refused"},
+		{request(&net.OpError{Op: "dial", Net: "tcp", Err: &net.DNSError{Name: "hs.private.example", Err: "no such host", IsNotFound: true}}), "Put: lookup: no such host"},
+		{request(&net.DNSError{Name: "hs.private.example", IsTimeout: true}), "Put: lookup: timeout"},
+		{request(&net.DNSError{Name: "hs.private.example", IsTemporary: true}), "Put: lookup: temporary failure"},
+		{request(&net.DNSError{Name: "hs.private.example"}), "Put: lookup: failed"},
+		{request(context.DeadlineExceeded), "Put: context deadline exceeded"},
+		{errors.New("plain"), "plain"},
+	} {
+		if got := LogError(c.err).Error(); got != c.want {
+			t.Errorf("LogError(%T) = %q, want %q", c.err, got, c.want)
+		}
+	}
+	if !errors.Is(LogError(request(refused)), syscall.ECONNREFUSED) {
+		t.Error("the class of a refused dial no longer unwraps to its cause")
 	}
 }
 

@@ -112,13 +112,13 @@ func (m *callMember) showHand(ctx context.Context, roomID id.RoomID, raised bool
 	case raised && m.hand == "":
 		resp, err := m.intent.SendMessageEvent(ctx, roomID, event.EventReaction, raisedHand(m.member.EventID))
 		if err != nil {
-			zerolog.Ctx(ctx).Warn().Err(err).Msg("Failed to show a raised hand from Teams")
+			warnMatrix(zerolog.Ctx(ctx), err, "Failed to show a raised hand from Teams")
 			return
 		}
 		m.hand = resp.EventID
 	case !raised && m.hand != "":
 		if _, err := m.intent.RedactEvent(ctx, roomID, m.hand); err != nil {
-			zerolog.Ctx(ctx).Warn().Err(err).Msg("Failed to lower a raised hand from Teams")
+			warnMatrix(zerolog.Ctx(ctx), err, "Failed to lower a raised hand from Teams")
 		}
 		m.hand = ""
 	}
@@ -141,7 +141,8 @@ func (tc *TeamsConnector) handleCallInvite(ctx context.Context, evt *event.Event
 }
 
 func (bc *bridgedCall) admit(mri string) {
-	log := zerolog.Ctx(bc.ctx).With().Str("participant", mri).Logger()
+	log := zerolog.Ctx(bc.ctx)
+	log.Debug().Str("participant", mri).Msg("Letting someone in from the lobby")
 	if err := bc.call.Admit(bc.ctx, mri); err != nil {
 		if bc.ctx.Err() == nil {
 			log.Warn().Err(err).Msg("Failed to let someone in from the lobby")
@@ -152,7 +153,8 @@ func (bc *bridgedCall) admit(mri string) {
 }
 
 func (bc *bridgedCall) deny(mri string) {
-	log := zerolog.Ctx(bc.ctx).With().Str("participant", mri).Logger()
+	log := zerolog.Ctx(bc.ctx)
+	log.Debug().Str("participant", mri).Msg("Turning someone away from the lobby")
 	if err := bc.call.Deny(bc.ctx, mri); err != nil {
 		if bc.ctx.Err() == nil {
 			log.Warn().Err(err).Msg("Failed to turn someone away from the lobby")
@@ -163,7 +165,8 @@ func (bc *bridgedCall) deny(mri string) {
 }
 
 func (bc *bridgedCall) addToCall(mri string) {
-	log := zerolog.Ctx(bc.ctx).With().Str("participant", mri).Logger()
+	log := zerolog.Ctx(bc.ctx)
+	log.Debug().Str("participant", mri).Msg("Asking Teams to ring a user into the meeting")
 	if err := bc.call.AddParticipant(bc.ctx, mri); err != nil {
 		if bc.ctx.Err() == nil {
 			log.Warn().Err(err).Msg("Failed to ring a Teams user into the meeting")

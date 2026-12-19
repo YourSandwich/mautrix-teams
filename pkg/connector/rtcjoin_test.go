@@ -18,11 +18,18 @@ package connector
 import (
 	"bytes"
 	"context"
+	"errors"
+	"go/ast"
+	"go/parser"
+	"go/token"
+	"net/url"
 	"slices"
+	"strconv"
 	"strings"
 	"testing"
 
 	"github.com/rs/zerolog"
+	"maunium.net/go/mautrix"
 	"maunium.net/go/mautrix/id"
 
 	"go.mau.fi/mautrix-teams/pkg/msteams"
@@ -135,6 +142,137 @@ func TestLiveMeetingInitiatorIsLoggedAtDebugOnly(t *testing.T) {
 		}
 		if strings.Contains(out.String(), "00000000000a") != tc.wantID {
 			t.Errorf("%s: the initiator's id in the log is %v, want %v: %s", tc.level, !tc.wantID, tc.wantID, out.String())
+		}
+	}
+}
+
+// callLogFieldsAtDebug names, by file, the log fields of the call code that carry a person's id or a media address,
+// each allowed on debug lines only. Its test reads the source, since these lines sit in call paths that only a live
+// Teams, Matrix and LiveKit drive.
+var callLogFieldsAtDebug = []struct{ file, key string }{
+	{"rtcroster.go", "participant"},
+	{"rtchand.go", "participant"},
+	{"rtcvideo.go", "participant"},
+	{"rtcdirect.go", "caller"},
+	{"rtcdirect.go", "member"},
+	{"rtcjoin.go", "candidates"},
+	{"rtcjoin.go", "route"},
+}
+
+func TestCallLogFieldsStayAtDebug(t *testing.T) {
+	for _, f := range callLogFieldsAtDebug {
+		for _, pos := range fieldsAboveDebug(t, f.file, f.key) {
+			t.Errorf("%s: field %q is logged above debug", pos, f.key)
+		}
+	}
+}
+
+// fieldsAboveDebug finds key as the first argument of a call whose chain holds no Debug or Trace event, a With
+// context included, since a logger's fields reach every level.
+func fieldsAboveDebug(t *testing.T, file, key string) []token.Position {
+	t.Helper()
+	fset := token.NewFileSet()
+	parsed, err := parser.ParseFile(fset, file, nil, 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var found []token.Position
+	ast.Inspect(parsed, func(n ast.Node) bool {
+		if call, ok := n.(*ast.CallExpr); ok && len(call.Args) > 0 && isStringLit(call.Args[0], key) && !atDebug(call) {
+			found = append(found, fset.Position(call.Pos()))
+		}
+		return true
+	})
+	return found
+}
+
+func isStringLit(expr ast.Expr, s string) bool {
+	lit, ok := expr.(*ast.BasicLit)
+	if !ok || lit.Kind != token.STRING {
+		return false
+	}
+	v, err := strconv.Unquote(lit.Value)
+	return err == nil && v == s
+}
+
+// matrixWarnings names, by file and message, the warnings about a failed Matrix request, which warnMatrix logs so
+// that neither the request's URL nor the homeserver's own text goes above debug.
+var matrixWarnings = []struct{ file, msg string }{
+	{"rtcroster.go", "Failed to end the call membership of a Teams participant"},
+	{"rtcroster.go", "Failed to show a Teams participant in the call"},
+	{"rtcroster.go", "Failed to show who waits in the lobby"},
+	{"rtcroster.go", "Failed to put a reaction to click on a lobby notice"},
+	{"rtcroster.go", "Failed to take down a lobby notice"},
+	{"rtcdirect.go", "Failed to show the answered call"},
+	{"rtcdirect.go", "Failed to pick up the ring"},
+	{"rtcdirect.go", "Failed to decline the call in Matrix"},
+	{"rtcdirect.go", "Failed to list the room's members"},
+	{"rtcdirect.go", "Failed to ring an incoming Teams call in Matrix"},
+	{"rtcdirect.go", "Failed to ring the user"},
+	{"rtcdirect.go", "Failed to end the call membership of a caller"},
+	{"rtchand.go", "Failed to show a raised hand from Teams"},
+	{"rtchand.go", "Failed to lower a raised hand from Teams"},
+	{"rtcjoin.go", "Failed to take down the call"},
+}
+
+func TestMatrixFailuresWarnThroughWarnMatrix(t *testing.T) {
+	for _, w := range matrixWarnings {
+		if !callsWith(t, w.file, "warnMatrix", w.msg) {
+			t.Errorf("%s: %q is not logged by warnMatrix", w.file, w.msg)
+		}
+	}
+}
+
+func TestWarnMatrixKeepsTheRequestAtDebug(t *testing.T) {
+	failed := mautrix.HTTPError{Message: "request error", WrappedError: &url.Error{
+		Op: "Put", URL: "https://hs.example/_matrix/client/v3/rooms/!r:hs/state/m.call/_@alice:hs_D", Err: errors.New("EOF"),
+	}}
+	for _, tc := range []struct {
+		level   zerolog.Level
+		wantURL bool
+	}{{zerolog.InfoLevel, false}, {zerolog.DebugLevel, true}} {
+		var out bytes.Buffer
+		log := zerolog.New(&out).Level(tc.level)
+		warnMatrix(&log, failed, "Failed to do it")
+		if !strings.Contains(out.String(), `{"level":"warn","error":"Put: EOF","message":"Failed to do it"}`) {
+			t.Errorf("%s: no warning naming the failure's class alone: %s", tc.level, out.String())
+		}
+		if strings.Contains(out.String(), "@alice:hs") != tc.wantURL {
+			t.Errorf("%s: the request's URL in the log is %v, want %v: %s", tc.level, !tc.wantURL, tc.wantURL, out.String())
+		}
+	}
+}
+
+// callsWith reports whether file calls the function fn with msg as its last argument.
+func callsWith(t *testing.T, file, fn, msg string) bool {
+	t.Helper()
+	parsed, err := parser.ParseFile(token.NewFileSet(), file, nil, 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	found := false
+	ast.Inspect(parsed, func(n ast.Node) bool {
+		if call, ok := n.(*ast.CallExpr); ok && len(call.Args) > 0 && isStringLit(call.Args[len(call.Args)-1], msg) {
+			ident, isIdent := call.Fun.(*ast.Ident)
+			found = found || isIdent && ident.Name == fn
+		}
+		return !found
+	})
+	return found
+}
+
+// atDebug reports whether a Debug or Trace event starts the method chain that call is a link of.
+func atDebug(call *ast.CallExpr) bool {
+	for {
+		sel, ok := call.Fun.(*ast.SelectorExpr)
+		if !ok {
+			return false
+		}
+		if sel.Sel.Name == "Debug" || sel.Sel.Name == "Trace" {
+			return true
+		}
+		if call, ok = sel.X.(*ast.CallExpr); !ok {
+			return false
 		}
 	}
 }

@@ -73,7 +73,7 @@ func (t *TeamsClient) startDirectCall(ctx context.Context, roomID id.RoomID, thr
 func (t *TeamsClient) answerDirectCall(bc *bridgedCall, live *liveCall) {
 	member, err := matrixrtc.Join(bc.ctx, live.ghost, bc.roomID, live.ghost.UserID, ghostCallDevice, bc.transport)
 	if err != nil {
-		zerolog.Ctx(bc.ctx).Warn().Err(err).Msg("Failed to show the answered call")
+		warnMatrix(zerolog.Ctx(bc.ctx), err, "Failed to show the answered call")
 		return
 	}
 	t.liveCallsLock.Lock()
@@ -104,7 +104,8 @@ func (t *TeamsClient) pickUpRing(ctx context.Context, roomID id.RoomID, answered
 		}
 		member, err := matrixrtc.Join(ctx, intent, roomID, intent.UserID, ghostCallDevice, transport)
 		if err != nil {
-			zerolog.Ctx(ctx).Warn().Err(err).Stringer("member", intent.UserID).Msg("Failed to pick up the ring")
+			warnMatrix(zerolog.Ctx(ctx), err, "Failed to pick up the ring")
+			zerolog.Ctx(ctx).Debug().Stringer("member", intent.UserID).Msg("The member that failed to pick up the ring")
 			continue
 		}
 		members = append(members, member)
@@ -124,7 +125,8 @@ func (t *TeamsClient) declineDirectCall(ctx context.Context, roomID id.RoomID) {
 	}
 	for _, intent := range t.bridgeMembers(ctx, roomID) {
 		if _, err := intent.SendMessageEvent(ctx, roomID, matrixrtc.DeclineEvent, matrixrtc.DeclineContent(ring.(id.EventID))); err != nil {
-			zerolog.Ctx(ctx).Warn().Err(err).Stringer("member", intent.UserID).Msg("Failed to decline the call in Matrix")
+			warnMatrix(zerolog.Ctx(ctx), err, "Failed to decline the call in Matrix")
+			zerolog.Ctx(ctx).Debug().Stringer("member", intent.UserID).Msg("The member that failed to decline the call in Matrix")
 		}
 	}
 }
@@ -133,7 +135,7 @@ func (t *TeamsClient) declineDirectCall(ctx context.Context, roomID id.RoomID) {
 func (t *TeamsClient) bridgeMembers(ctx context.Context, roomID id.RoomID) []*appservice.IntentAPI {
 	members, err := t.Main.br.Matrix.GetMembers(ctx, roomID)
 	if err != nil {
-		zerolog.Ctx(ctx).Warn().Err(err).Msg("Failed to list the room's members")
+		warnMatrix(zerolog.Ctx(ctx), err, "Failed to list the room's members")
 		return nil
 	}
 	var out []*appservice.IntentAPI
@@ -171,7 +173,8 @@ func (tc *TeamsConnector) handleCallRing(ctx context.Context, evt *event.Event) 
 // ringing stops when the caller gives up, another of the user's endpoints
 // answers, or the user declines in Matrix.
 func (t *TeamsClient) ringIncomingCall(ctx context.Context, inc *msteams.IncomingCall) {
-	log := zerolog.Ctx(ctx).With().Str("call_id", inc.CallID).Str("caller", inc.From).Logger()
+	log := zerolog.Ctx(ctx).With().Str("call_id", inc.CallID).Logger()
+	log.Debug().Str("caller", inc.From).Msg("A Teams call comes in")
 	ctx = log.WithContext(ctx)
 	roomID := t.waitForPortalRoom(ctx, inc.ThreadID)
 	switch {
@@ -189,7 +192,7 @@ func (t *TeamsClient) ringIncomingCall(ctx context.Context, inc *msteams.Incomin
 	}
 	live, err := t.ringInRoom(ctx, roomID, inc, call)
 	if err != nil {
-		log.Warn().Err(err).Msg("Failed to ring an incoming Teams call in Matrix")
+		warnMatrix(&log, err, "Failed to ring an incoming Teams call in Matrix")
 		return
 	}
 	log.Info().Stringer("room_id", roomID).Msg("Ringing an incoming Teams call in Matrix")
@@ -244,7 +247,7 @@ func (t *TeamsClient) ringInRoom(ctx context.Context, roomID id.RoomID, inc *mst
 	}
 	ring := matrixrtc.RingContent(member.EventID, time.Now(), t.UserLogin.UserMXID)
 	if _, err := intent.SendMessageEvent(ctx, roomID, matrixrtc.NotificationEvent, ring); err != nil {
-		zerolog.Ctx(ctx).Warn().Err(err).Msg("Failed to ring the user")
+		warnMatrix(zerolog.Ctx(ctx), err, "Failed to ring the user")
 	}
 	return live, nil
 }
@@ -260,7 +263,7 @@ func (t *TeamsClient) stopRinging(ctx context.Context, roomID id.RoomID, live *l
 	t.liveCallsLock.Unlock()
 	if ringing {
 		if err := live.member.Leave(ctx); err != nil {
-			zerolog.Ctx(ctx).Warn().Err(err).Msg("Failed to end the call membership of a caller")
+			warnMatrix(zerolog.Ctx(ctx), err, "Failed to end the call membership of a caller")
 		}
 	}
 	return ringing

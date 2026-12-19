@@ -743,7 +743,8 @@ func (call *Call) handle(cb callCallback) (ended bool, reason error) {
 		select {
 		case call.answers <- cb:
 		default:
-			call.c.log.Warn().Str("path", cb.path).Msg("Dropping an answer to a media renegotiation nobody waits for")
+			call.c.log.Warn().Str("class", callbackClass(cb.path)).Msg("Dropping an answer to a media renegotiation nobody waits for")
+			call.c.log.Debug().Str("path", cb.path).Msg("The dropped answer's callback path")
 		}
 	case n != nil && n.Links.MediaAnswer != "":
 		call.queueRenegotiation(Renegotiation{Offer: n.MediaContent.Blob, answerURL: n.Links.MediaAnswer, legID: n.MediaContent.MediaLegID})
@@ -1015,7 +1016,8 @@ func (call *Call) handleCallback(reqURL string, body []byte) {
 	select {
 	case call.callbacks <- callCallback{path: path, body: body}:
 	default:
-		call.c.log.Warn().Str("path", path).Msg("Call callback queue full; dropping")
+		call.c.log.Warn().Str("class", callbackClass(path)).Msg("Call callback queue full; dropping")
+		call.c.log.Debug().Str("path", path).Msg("The dropped call callback's path")
 	}
 }
 
@@ -1283,6 +1285,22 @@ func (c *Client) callForCallback(reqURL string) *Call {
 
 func isEndPath(path string) bool {
 	return path == "call/end/" || path == "conversation/conversationEnd/"
+}
+
+// callbackClasses are the callback paths a call tells apart, the general ones last.
+var callbackClasses = []string{
+	"call/mediaAnswer", "call/rejection", "call/end/", "conversation/addParticipant", "conversation/admit",
+	"conversation/removeParticipant", "conversation/conversationEnd/", "call/", "conversation/",
+}
+
+// callbackClass names a callback path by its fixed class for logs above debug, since the path can carry ids.
+func callbackClass(path string) string {
+	for _, class := range callbackClasses {
+		if strings.HasPrefix(path, class) {
+			return class
+		}
+	}
+	return "other"
 }
 
 func insertPath(u, suffix string) string {

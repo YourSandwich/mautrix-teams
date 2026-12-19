@@ -192,7 +192,7 @@ func (t *transport) connect(ctx context.Context, remote remoteTransport, control
 	}
 	conn, err := dial(ctx, remote.ufrag, remote.pwd)
 	if err != nil {
-		return fmt.Errorf("ice (ours: %s; theirs: %s): %w", describeCandidates(t.local.candidates), describeCandidates(remote.candidates), err)
+		return fmt.Errorf("ice (ours: %s; theirs: %s): %w", describeCandidates(t.local.candidates, false), describeCandidates(remote.candidates, false), err)
 	}
 	if remote.dtls() {
 		t.conn, t.remote = conn, remote
@@ -238,24 +238,41 @@ func (t *transport) requestKeyFrame(ssrc uint32) {
 	}
 }
 
-// Candidates lists the addresses the leg offers, for logs.
+// Candidates lists the addresses the leg offers, for debug logs.
 func (t *transport) Candidates() string {
-	return describeCandidates(t.local.candidates)
+	return describeCandidates(t.local.candidates, true)
 }
 
-// Route names the candidate pair the connection runs on, for logs.
+// CandidateTypes lists the types of the candidates the leg offers, for logs above debug.
+func (t *transport) CandidateTypes() string {
+	return describeCandidates(t.local.candidates, false)
+}
+
+// Route names the candidate pair the connection runs on, for debug logs.
 func (t *transport) Route() string {
+	return t.route(true)
+}
+
+// RouteKind names the types of the candidate pair the connection runs on, for logs above debug.
+func (t *transport) RouteKind() string {
+	return t.route(false)
+}
+
+func (t *transport) route(addresses bool) string {
 	pair, err := t.agent.GetSelectedCandidatePair()
 	if err != nil || pair == nil {
 		return ""
 	}
-	return describeCandidates([]ice.Candidate{pair.Local}) + " -> " + describeCandidates([]ice.Candidate{pair.Remote})
+	return describeCandidates([]ice.Candidate{pair.Local}, addresses) + " -> " + describeCandidates([]ice.Candidate{pair.Remote}, addresses)
 }
 
-func describeCandidates(candidates []ice.Candidate) string {
+func describeCandidates(candidates []ice.Candidate, addresses bool) string {
 	parts := make([]string, len(candidates))
 	for i, c := range candidates {
-		parts[i] = fmt.Sprintf("%s %s:%d", c.Type(), c.Address(), c.Port())
+		parts[i] = c.Type().String()
+		if addresses {
+			parts[i] += fmt.Sprintf(" %s:%d", c.Address(), c.Port())
+		}
 	}
 	return strings.Join(parts, ", ")
 }
