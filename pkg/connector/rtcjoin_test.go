@@ -18,15 +18,18 @@ package connector
 import (
 	"bytes"
 	"context"
+	"errors"
 	"go/ast"
 	"go/parser"
 	"go/token"
+	"net/url"
 	"slices"
 	"strconv"
 	"strings"
 	"testing"
 
 	"github.com/rs/zerolog"
+	"maunium.net/go/mautrix"
 	"maunium.net/go/mautrix/id"
 
 	"go.mau.fi/mautrix-teams/pkg/msteams"
@@ -190,6 +193,72 @@ func isStringLit(expr ast.Expr, s string) bool {
 	}
 	v, err := strconv.Unquote(lit.Value)
 	return err == nil && v == s
+}
+
+// matrixWarnings names, by file and message, the warnings about a failed Matrix request, which warnMatrix logs so
+// that neither the request's URL nor the homeserver's own text goes above debug.
+var matrixWarnings = []struct{ file, msg string }{
+	{"rtcroster.go", "Failed to end the call membership of a Teams participant"},
+	{"rtcroster.go", "Failed to show a Teams participant in the call"},
+	{"rtcroster.go", "Failed to show who waits in the lobby"},
+	{"rtcroster.go", "Failed to put a reaction to click on a lobby notice"},
+	{"rtcroster.go", "Failed to take down a lobby notice"},
+	{"rtcdirect.go", "Failed to show the answered call"},
+	{"rtcdirect.go", "Failed to pick up the ring"},
+	{"rtcdirect.go", "Failed to decline the call in Matrix"},
+	{"rtcdirect.go", "Failed to list the room's members"},
+	{"rtcdirect.go", "Failed to ring an incoming Teams call in Matrix"},
+	{"rtcdirect.go", "Failed to ring the user"},
+	{"rtcdirect.go", "Failed to end the call membership of a caller"},
+	{"rtchand.go", "Failed to show a raised hand from Teams"},
+	{"rtchand.go", "Failed to lower a raised hand from Teams"},
+	{"rtcjoin.go", "Failed to take down the call"},
+}
+
+func TestMatrixFailuresWarnThroughWarnMatrix(t *testing.T) {
+	for _, w := range matrixWarnings {
+		if !callsWith(t, w.file, "warnMatrix", w.msg) {
+			t.Errorf("%s: %q is not logged by warnMatrix", w.file, w.msg)
+		}
+	}
+}
+
+func TestWarnMatrixKeepsTheRequestAtDebug(t *testing.T) {
+	failed := mautrix.HTTPError{Message: "request error", WrappedError: &url.Error{
+		Op: "Put", URL: "https://hs.example/_matrix/client/v3/rooms/!r:hs/state/m.call/_@alice:hs_D", Err: errors.New("EOF"),
+	}}
+	for _, tc := range []struct {
+		level   zerolog.Level
+		wantURL bool
+	}{{zerolog.InfoLevel, false}, {zerolog.DebugLevel, true}} {
+		var out bytes.Buffer
+		log := zerolog.New(&out).Level(tc.level)
+		warnMatrix(&log, failed, "Failed to do it")
+		if !strings.Contains(out.String(), `{"level":"warn","error":"Put: EOF","message":"Failed to do it"}`) {
+			t.Errorf("%s: no warning naming the failure's class alone: %s", tc.level, out.String())
+		}
+		if strings.Contains(out.String(), "@alice:hs") != tc.wantURL {
+			t.Errorf("%s: the request's URL in the log is %v, want %v: %s", tc.level, !tc.wantURL, tc.wantURL, out.String())
+		}
+	}
+}
+
+// callsWith reports whether file calls the function fn with msg as its last argument.
+func callsWith(t *testing.T, file, fn, msg string) bool {
+	t.Helper()
+	parsed, err := parser.ParseFile(token.NewFileSet(), file, nil, 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	found := false
+	ast.Inspect(parsed, func(n ast.Node) bool {
+		if call, ok := n.(*ast.CallExpr); ok && len(call.Args) > 0 && isStringLit(call.Args[len(call.Args)-1], msg) {
+			ident, isIdent := call.Fun.(*ast.Ident)
+			found = found || isIdent && ident.Name == fn
+		}
+		return !found
+	})
+	return found
 }
 
 // atDebug reports whether a Debug or Trace event starts the method chain that call is a link of.

@@ -591,7 +591,7 @@ func (t *TeamsClient) endBridgedCall(ctx context.Context, roomID id.RoomID, over
 	}
 	if takeDown != nil {
 		if err := takeDown.Leave(ctx); err != nil {
-			zerolog.Ctx(ctx).Warn().Err(err).Msg("Failed to take down the call")
+			warnMatrix(zerolog.Ctx(ctx), err, "Failed to take down the call")
 		}
 	}
 }

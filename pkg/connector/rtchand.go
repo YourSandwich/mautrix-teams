@@ -112,13 +112,13 @@ func (m *callMember) showHand(ctx context.Context, roomID id.RoomID, raised bool
 	case raised && m.hand == "":
 		resp, err := m.intent.SendMessageEvent(ctx, roomID, event.EventReaction, raisedHand(m.member.EventID))
 		if err != nil {
-			zerolog.Ctx(ctx).Warn().Err(err).Msg("Failed to show a raised hand from Teams")
+			warnMatrix(zerolog.Ctx(ctx), err, "Failed to show a raised hand from Teams")
 			return
 		}
 		m.hand = resp.EventID
 	case !raised && m.hand != "":
 		if _, err := m.intent.RedactEvent(ctx, roomID, m.hand); err != nil {
-			zerolog.Ctx(ctx).Warn().Err(err).Msg("Failed to lower a raised hand from Teams")
+			warnMatrix(zerolog.Ctx(ctx), err, "Failed to lower a raised hand from Teams")
 		}
 		m.hand = ""
 	}

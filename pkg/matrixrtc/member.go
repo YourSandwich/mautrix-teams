@@ -17,6 +17,11 @@ package matrixrtc
 
 import (
 	"context"
+	"errors"
+	"fmt"
+	"net"
+	"net/url"
+	"os"
 	"sync"
 	"time"
 
@@ -142,8 +147,74 @@ func (m *Member) cancelDelayedLeave(ctx context.Context) {
 	}
 }
 
-// warn logs a failure without the member's user id, which a debug line with the same message names.
+// warn logs a failure by its class alone; a debug line with the same message names the member and the whole error.
 func (m *Member) warn(err error, msg string) {
-	m.log.Warn().Err(err).Msg(msg)
-	m.log.Debug().Stringer("member", m.userID).Msg(msg)
+	m.log.Warn().Err(LogError(err)).Msg(msg)
+	m.log.Debug().Err(err).Stringer("member", m.userID).Msg(msg)
 }
+
+// LogError is err for logs above debug: a homeserver's answer by its errcode and HTTP status without its text, a
+// failed request without its URL, address or host name. The whole err belongs on a debug line beside it.
+func LogError(err error) error {
+	var httpErr mautrix.HTTPError
+	if !errors.As(err, &httpErr) || httpErr.Response == nil {
+		return withoutURL(err)
+	}
+	text := fmt.Sprintf("HTTP %d", httpErr.Response.StatusCode)
+	switch {
+	case httpErr.RespError != nil:
+		text = fmt.Sprintf("%s (%s)", httpErr.RespError.ErrCode, text)
+	case httpErr.Message != "":
+		text = fmt.Sprintf("%s (%s)", httpErr.Message, text)
+	}
+	return &classError{text: text, cause: err}
+}
+
+// withoutURL is a request's transport error without the address *url.Error writes into its text; what failed stays
+// wrapped for errors.Is and errors.As.
+func withoutURL(err error) error {
+	var ue *url.Error
+	if !errors.As(err, &ue) {
+		return err
+	}
+	return &classError{text: ue.Op + ": " + causeClass(ue.Err), cause: err}
+}
+
+// causeClass names a transport failure without the address or host name a dial or lookup error writes.
+func causeClass(err error) string {
+	var dnsErr *net.DNSError
+	if errors.As(err, &dnsErr) {
+		switch {
+		case dnsErr.IsNotFound:
+			return "lookup: no such host"
+		case dnsErr.IsTimeout:
+			return "lookup: timeout"
+		case dnsErr.IsTemporary:
+			return "lookup: temporary failure"
+		}
+		return "lookup: failed"
+	}
+	var opErr *net.OpError
+	if !errors.As(err, &opErr) {
+		return err.Error()
+	}
+	text := opErr.Op + " " + opErr.Net
+	var sysErr *os.SyscallError
+	switch {
+	case errors.As(opErr.Err, &sysErr) && sysErr.Err != nil:
+		return text + ": " + sysErr.Err.Error()
+	case opErr.Err != nil:
+		return text + ": " + opErr.Err.Error()
+	}
+	return text
+}
+
+// classError is an error whose text names only its class; Unwrap keeps the whole error for errors.Is and errors.As.
+type classError struct {
+	text  string
+	cause error
+}
+
+func (e *classError) Error() string { return e.text }
+
+func (e *classError) Unwrap() error { return e.cause }
