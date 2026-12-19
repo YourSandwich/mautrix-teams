@@ -268,22 +268,24 @@ func (c *Client) bearerRequest(ctx context.Context, method, endpoint, token stri
 func (c *Client) doBearerJSON(req *http.Request, out any) error {
 	resp, err := c.http.Do(req)
 	if err != nil {
-		return err
+		return withoutURL(err)
 	}
 	defer resp.Body.Close()
 	if resp.StatusCode >= 400 {
 		data, _ := io.ReadAll(io.LimitReader(resp.Body, 4096))
+		c.log.Debug().Str("method", req.Method).Str("path", req.URL.Path).Int("status", resp.StatusCode).Bytes("body", data).
+			Msg("Teams bearer API: error")
 		if resp.StatusCode == http.StatusForbidden {
-			return fmt.Errorf("%w: %s %s: %s", ErrForbidden, req.Method, req.URL.Path, data)
+			return ErrForbidden
 		}
-		return fmt.Errorf("%s %s: %d %s", req.Method, req.URL.Path, resp.StatusCode, data)
+		return &StatusError{Method: req.Method, URL: req.URL.Path, Status: resp.StatusCode, Body: string(data)}
 	}
 	if out == nil {
 		return nil
 	}
 	data, err := readAtMost(resp.Body, maxBearerAnswer)
 	if err != nil {
-		return fmt.Errorf("%s %s: %w", req.Method, req.URL.Path, err)
+		return fmt.Errorf("%s answer: %w", req.Method, err)
 	}
 	return json.Unmarshal(data, out)
 }

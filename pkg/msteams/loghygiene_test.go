@@ -91,3 +91,30 @@ func TestTeamsErrorsNameTheStatusNotTheAddressOrTheAnswer(t *testing.T) {
 		}
 	}
 }
+
+func TestBearerErrorsNameNeitherTheFileNorTheAnswer(t *testing.T) {
+	const name, answer = "private-name-4e1a.pdf", "private-answer-6d0c"
+	closed := httptest.NewServer(http.NotFoundHandler())
+	closed.Close()
+	for _, status := range []int{http.StatusForbidden, http.StatusBadRequest, http.StatusInternalServerError, 0} {
+		base := closed.URL
+		if status != 0 {
+			srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+				w.WriteHeader(status)
+				_, _ = w.Write([]byte(answer))
+			}))
+			defer srv.Close()
+			base = srv.URL
+		}
+		err := newTestClient(t).bearerJSON(context.Background(), http.MethodPut, base+"/drive/root:/Files/"+name+":/content", "token-value",
+			strings.NewReader("data"), "application/octet-stream", nil)
+		switch {
+		case err == nil || strings.Contains(err.Error(), name) || strings.Contains(err.Error(), answer):
+			t.Errorf("status %d: error %v, want neither the file's name nor the answer", status, err)
+		case status == http.StatusForbidden && !errors.Is(err, ErrForbidden):
+			t.Errorf("status 403: error %v is not ErrForbidden", err)
+		case status > 0 && status != http.StatusForbidden && !strings.Contains(err.Error(), strconv.Itoa(status)):
+			t.Errorf("status %d: error %v does not name the status", status, err)
+		}
+	}
+}
