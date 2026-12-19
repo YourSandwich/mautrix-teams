@@ -109,7 +109,7 @@ func (c *Client) listTeamsRequest(ctx context.Context, endpoint string) ([]byte,
 	req.Header.Set("User-Agent", c.cfg.UserAgent)
 	resp, err := c.http.Do(req)
 	if err != nil {
-		return nil, err
+		return nil, fmt.Errorf("ListTeams: %w", withoutURL(err))
 	}
 	defer resp.Body.Close()
 	body, _ := io.ReadAll(io.LimitReader(resp.Body, 4*1024*1024))
@@ -118,7 +118,7 @@ func (c *Client) listTeamsRequest(ctx context.Context, endpoint string) ([]byte,
 		return nil, ErrTokenExpired
 	}
 	if resp.StatusCode >= 400 {
-		return nil, fmt.Errorf("ListTeams: %d %s", resp.StatusCode, string(body))
+		return nil, c.statusRefusal("ListTeams", resp.StatusCode, body)
 	}
 	return body, nil
 }
@@ -468,7 +468,7 @@ func (c *Client) fetchPicture(ctx context.Context, path string) ([]byte, string,
 
 	resp, err := c.http.Do(req)
 	if err != nil {
-		return nil, "", err
+		return nil, "", fmt.Errorf("picture fetch: %w", withoutURL(err))
 	}
 	defer resp.Body.Close()
 	if resp.StatusCode == http.StatusNotFound {
@@ -476,7 +476,7 @@ func (c *Client) fetchPicture(ctx context.Context, path string) ([]byte, string,
 	}
 	if resp.StatusCode >= 400 {
 		body, _ := io.ReadAll(io.LimitReader(resp.Body, 1024))
-		return nil, "", fmt.Errorf("picture fetch %s: %d %s", path, resp.StatusCode, string(body))
+		return nil, "", c.statusRefusal("picture fetch", resp.StatusCode, body)
 	}
 	data, err := io.ReadAll(io.LimitReader(resp.Body, 4*1024*1024))
 	if err != nil {
@@ -533,7 +533,7 @@ func (c *Client) SearchUsers(ctx context.Context, query string) ([]User, error) 
 	req.Header.Set("Referer", "https://teams.microsoft.com/")
 	resp, err := c.http.Do(req)
 	if err != nil {
-		return nil, err
+		return nil, fmt.Errorf("substrate search: %w", withoutURL(err))
 	}
 	defer resp.Body.Close()
 	if resp.StatusCode == http.StatusUnauthorized {
@@ -541,7 +541,7 @@ func (c *Client) SearchUsers(ctx context.Context, query string) ([]User, error) 
 	}
 	rb, _ := io.ReadAll(io.LimitReader(resp.Body, 256*1024))
 	if resp.StatusCode >= 400 {
-		return nil, fmt.Errorf("substrate search: %d %s", resp.StatusCode, string(rb))
+		return nil, c.statusRefusal("substrate search", resp.StatusCode, rb)
 	}
 	users := parseSubstrateResponse(rb)
 	for i := range users {
@@ -589,7 +589,7 @@ func (c *Client) FetchPersonCard(ctx context.Context, mri string) (*User, error)
 	req.Header.Set("Accept", "application/json")
 	resp, err := c.http.Do(req)
 	if err != nil {
-		return nil, err
+		return nil, fmt.Errorf("loki person: %w", withoutURL(err))
 	}
 	defer resp.Body.Close()
 	if resp.StatusCode == http.StatusUnauthorized {
@@ -597,7 +597,7 @@ func (c *Client) FetchPersonCard(ctx context.Context, mri string) (*User, error)
 	}
 	rb, _ := io.ReadAll(io.LimitReader(resp.Body, 256*1024))
 	if resp.StatusCode >= 400 {
-		return nil, fmt.Errorf("loki person: %d %s", resp.StatusCode, string(rb))
+		return nil, c.statusRefusal("loki person", resp.StatusCode, rb)
 	}
 	return parseLokiPerson(mri, rb)
 }

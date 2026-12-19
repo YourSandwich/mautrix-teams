@@ -66,6 +66,13 @@ func withoutURL(err error) error {
 	return err
 }
 
+// statusRefusal is an error status of a Teams service as an error naming what was asked and the status only; the
+// answer goes to a debug line, since callers log the error above debug.
+func (c *Client) statusRefusal(what string, status int, answer []byte) error {
+	c.log.Debug().Str("what", what).Int("status", status).Str("body", loggableBody(answer)).Msg("A Teams service refused a request")
+	return fmt.Errorf("%s: status %d", what, status)
+}
+
 func IsServerError(err error) bool {
 	var se *StatusError
 	return errors.As(err, &se) && se.Status >= 500

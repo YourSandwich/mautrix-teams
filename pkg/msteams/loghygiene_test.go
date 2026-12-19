@@ -188,6 +188,69 @@ func TestPresenceErrorsNameNeitherTheAddressNorTheAnswer(t *testing.T) {
 	}
 }
 
+// redirectedClient is a test client whose requests to any host reach addr, with every token of its own set.
+func redirectedClient(t *testing.T, logged *bytes.Buffer, addr string) *Client {
+	t.Helper()
+	c := newTestClient(t)
+	c.log = zerolog.New(logged)
+	c.http.Transport = roundTripFunc(func(r *http.Request) (*http.Response, error) {
+		r = r.Clone(r.Context())
+		r.URL.Scheme, r.URL.Host = "http", addr
+		return http.DefaultTransport.RoundTrip(r)
+	})
+	later := time.Now().Add(time.Hour)
+	c.csaAuth, c.searchAuth, c.delveAuth = &Token{Value: "csa", ExpiresAt: later}, &Token{Value: "search", ExpiresAt: later},
+		&Token{Value: "delve", ExpiresAt: later}
+	return c
+}
+
+func TestContactsErrorsNameNeitherTheAddressNorTheAnswer(t *testing.T) {
+	const answer = "private-answer-77aa"
+	closed := httptest.NewServer(http.NotFoundHandler())
+	closed.Close()
+	calls := map[string]func(ctx context.Context, c *Client) error{
+		"teams list": func(ctx context.Context, c *Client) error {
+			_, err := c.listTeamsRequest(ctx, "https://teams.microsoft.com/private-path-77aa/teams")
+			return err
+		},
+		"picture": func(ctx context.Context, c *Client) error {
+			_, _, err := c.fetchPicture(ctx, "/private-picture-77aa/$value")
+			return err
+		},
+		"people search": func(ctx context.Context, c *Client) error {
+			_, err := c.SearchUsers(ctx, "private-query-77aa")
+			return err
+		},
+		"person card": func(ctx context.Context, c *Client) error {
+			_, err := c.FetchPersonCard(ctx, "8:orgid:private-person-77aa")
+			return err
+		},
+	}
+	for _, status := range []int{http.StatusBadRequest, http.StatusInternalServerError, 0} {
+		addr := closed.Listener.Addr().String()
+		if status != 0 {
+			srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+				w.WriteHeader(status)
+				_, _ = w.Write([]byte(answer))
+			}))
+			defer srv.Close()
+			addr = srv.Listener.Addr().String()
+		}
+		for name, call := range calls {
+			logged := new(bytes.Buffer)
+			err := call(context.Background(), redirectedClient(t, logged, addr))
+			switch {
+			case err == nil || strings.Contains(err.Error(), "://") || strings.Contains(err.Error(), "77aa"):
+				t.Errorf("%s, status %d: error %v, want neither the address nor the answer", name, status, err)
+			case status > 0 && !strings.Contains(err.Error(), strconv.Itoa(status)):
+				t.Errorf("%s, status %d: error %v does not name the status", name, status, err)
+			case status > 0 && !strings.Contains(logged.String(), answer):
+				t.Errorf("%s, status %d: the debug log %q lost the answer", name, status, logged.String())
+			}
+		}
+	}
+}
+
 func TestBearerErrorsNameNeitherTheFileNorTheAnswer(t *testing.T) {
 	const name, answer = "private-name-4e1a.pdf", "private-answer-6d0c"
 	closed := httptest.NewServer(http.NotFoundHandler())
