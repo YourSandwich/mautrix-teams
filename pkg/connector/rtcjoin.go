@@ -253,7 +253,8 @@ func (t *TeamsClient) connectBridgedCall(live *liveCall, bc *bridgedCall) (*mste
 		return nil, fmt.Errorf("set up media: %w", err)
 	}
 	if peer {
-		zerolog.Ctx(ctx).Info().Str("candidates", leg.Candidates()).Msg("Gathered media for a one-to-one call")
+		zerolog.Ctx(ctx).Info().Str("candidate_types", leg.CandidateTypes()).Msg("Gathered media for a one-to-one call")
+		zerolog.Ctx(ctx).Debug().Str("candidates", leg.Candidates()).Msg("The one-to-one call's media candidates")
 	}
 	bc.onClose(func() { _ = leg.Close() })
 	var call *msteams.Call
@@ -303,7 +304,8 @@ func (t *TeamsClient) connectBridgedCall(live *liveCall, bc *bridgedCall) (*mste
 	if leg.Codec() != "opus" {
 		return nil, fmt.Errorf("teams chose %s audio; only opus is bridged", leg.Codec())
 	}
-	zerolog.Ctx(ctx).Info().Str("route", leg.Route()).Msg("Connected the call's media")
+	zerolog.Ctx(ctx).Info().Str("route_kind", leg.RouteKind()).Msg("Connected the call's media")
+	zerolog.Ctx(ctx).Debug().Str("route", leg.Route()).Msg("The call's media route")
 	bc.leg.Store(leg)
 	go t.followRenegotiations(bc, call)
 	go pumpToLiveKit(bc)
