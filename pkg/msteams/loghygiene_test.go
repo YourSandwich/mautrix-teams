@@ -251,6 +251,43 @@ func TestContactsErrorsNameNeitherTheAddressNorTheAnswer(t *testing.T) {
 	}
 }
 
+func TestTrouterRequestErrorsNameNeitherTheAddressNorTheAnswer(t *testing.T) {
+	const answer = "private-answer-55b1"
+	info := &trouterInfo{SocketIO: "https://private-socket-55b1.trouter.example/"}
+	closed := httptest.NewServer(http.NotFoundHandler())
+	closed.Close()
+	for _, status := range []int{http.StatusBadRequest, http.StatusInternalServerError, http.StatusOK, 0} {
+		addr := closed.Listener.Addr().String()
+		if status != 0 {
+			srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+				w.WriteHeader(status)
+				_, _ = w.Write([]byte(":" + answer))
+			}))
+			defer srv.Close()
+			addr = srv.Listener.Addr().String()
+		}
+		logged := new(bytes.Buffer)
+		c := redirectedClient(t, logged, addr)
+		_, regErr := c.trouterRegisterOnce(context.Background(), "endpoint-55b1")
+		_, sessionErr := c.trouterSession(context.Background(), info, "endpoint-55b1")
+		c.registrarURLForTest = "https://registrar.example/private-registrar-55b1"
+		transportErr := c.trouterRegisterTransports(context.Background(), "https://surl.example/private-surl-55b1/", "endpoint-55b1")
+		for name, err := range map[string]error{"registration": regErr, "session": sessionErr, "transports": transportErr} {
+			if status == http.StatusOK && name != "session" {
+				continue
+			}
+			if err == nil || strings.Contains(err.Error(), "://") || strings.Contains(err.Error(), "55b1") {
+				t.Errorf("%s, status %d: error %v, want neither an address nor the answer", name, status, err)
+			}
+		}
+		for _, raw := range aboveDebug(t, logged) {
+			if strings.Contains(raw, "://") || strings.Contains(raw, "55b1") {
+				t.Errorf("status %d: a line above debug holds an address or the answer: %s", status, raw)
+			}
+		}
+	}
+}
+
 func TestBearerErrorsNameNeitherTheFileNorTheAnswer(t *testing.T) {
 	const name, answer = "private-name-4e1a.pdf", "private-answer-6d0c"
 	closed := httptest.NewServer(http.NotFoundHandler())

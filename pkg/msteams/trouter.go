@@ -141,7 +141,7 @@ func (c *Client) trouterRegisterOnce(ctx context.Context, endpoint string) (*tro
 
 	resp, err := c.http.Do(req)
 	if err != nil {
-		return nil, err
+		return nil, fmt.Errorf("trouter /v4/a: %w", withoutURL(err))
 	}
 	defer resp.Body.Close()
 	body, _ := io.ReadAll(io.LimitReader(resp.Body, 65536))
@@ -149,7 +149,7 @@ func (c *Client) trouterRegisterOnce(ctx context.Context, endpoint string) (*tro
 		return nil, ErrTokenExpired
 	}
 	if resp.StatusCode >= 400 {
-		return nil, fmt.Errorf("trouter /v4/a: %d %s", resp.StatusCode, string(body))
+		return nil, c.statusRefusal("trouter /v4/a", resp.StatusCode, body)
 	}
 	var info trouterInfo
 	if err := json.Unmarshal(body, &info); err != nil {
@@ -188,17 +188,18 @@ func (c *Client) trouterSession(ctx context.Context, info *trouterInfo, endpoint
 
 	resp, err := c.http.Do(req)
 	if err != nil {
-		return "", err
+		return "", fmt.Errorf("socket.io session: %w", withoutURL(err))
 	}
 	defer resp.Body.Close()
 	body, _ := io.ReadAll(io.LimitReader(resp.Body, 4096))
 	if resp.StatusCode >= 400 {
-		return "", fmt.Errorf("socket.io session: %d %s", resp.StatusCode, string(body))
+		return "", c.statusRefusal("socket.io session", resp.StatusCode, body)
 	}
 	// Body shape: "<sid>:<heartbeat>:<close>:websocket,xhr-polling"
 	parts := strings.SplitN(string(body), ":", 2)
 	if parts[0] == "" {
-		return "", fmt.Errorf("socket.io session: empty sid in %q", string(body))
+		c.log.Debug().Str("body", loggableBody(body)).Msg("socket.io session answer without a sid")
+		return "", errors.New("socket.io session: empty sid in the answer")
 	}
 	return parts[0], nil
 }
@@ -1388,6 +1389,7 @@ func (c *Client) trouterRegisterTransports(ctx context.Context, surl, endpoint s
 		req.Header.Set("User-Agent", c.cfg.UserAgent)
 		resp, err := c.http.Do(req)
 		if err != nil {
+			err = withoutURL(err)
 			c.log.Warn().Err(err).Str("app", app.appID).Msg("Trouter registrar request failed")
 			fail(app, err)
 			continue
