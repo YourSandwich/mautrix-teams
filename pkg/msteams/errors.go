@@ -43,7 +43,8 @@ func IsCredentialError(err error) bool {
 	return errors.Is(err, ErrTokenInvalid) || errors.Is(err, ErrTokenExpired) || errors.Is(err, ErrUnauthorized)
 }
 
-// StatusError is an error status from Teams that has no sentinel of its own.
+// StatusError is an error status from Teams that has no sentinel of its own. Its text names the method and status
+// only, since callers log it above debug; the address and the answer are on the debug line where it is made.
 type StatusError struct {
 	Method, URL string
 	Status      int
@@ -51,7 +52,7 @@ type StatusError struct {
 }
 
 func (e *StatusError) Error() string {
-	return fmt.Sprintf("msteams: %s %s: %d %s", e.Method, e.URL, e.Status, e.Body)
+	return fmt.Sprintf("msteams: %s answered %d", e.Method, e.Status)
 }
 
 func IsServerError(err error) bool {

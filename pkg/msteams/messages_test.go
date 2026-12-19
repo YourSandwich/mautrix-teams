@@ -1003,7 +1003,7 @@ func TestSendMessageImportanceRefused(t *testing.T) {
 		}
 	}
 	accept, first = func(any) bool { return false }, nil
-	if _, err := c.SendMessage(context.Background(), "19:x@thread.v2", "hi", SendOptions{}); !errors.Is(err, ErrForbidden) || !strings.Contains(err.Error(), "refused") {
+	if _, err := c.SendMessage(context.Background(), "19:x@thread.v2", "hi", SendOptions{}); !errors.Is(err, ErrForbidden) || strings.Contains(err.Error(), "refused") {
 		t.Errorf("err = %v", err)
 	}
 }

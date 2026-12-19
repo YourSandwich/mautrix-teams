@@ -17,8 +17,12 @@ package msteams
 
 import (
 	"bytes"
+	"context"
 	"encoding/json"
+	"errors"
 	"net/http"
+	"net/http/httptest"
+	"strconv"
 	"strings"
 	"testing"
 
@@ -60,5 +64,30 @@ func TestTrouterUnpackFailureWarnsWithoutTheRequestURL(t *testing.T) {
 	}
 	if !warned {
 		t.Errorf("no warning for the body that didn't unpack in %q", logged.String())
+	}
+}
+
+func TestTeamsErrorsNameTheStatusNotTheAddressOrTheAnswer(t *testing.T) {
+	const path, answer = "/private/path-9c1e", "private-answer-2b7d"
+	for _, status := range []int{http.StatusForbidden, http.StatusBadRequest, http.StatusInternalServerError} {
+		srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+			w.WriteHeader(status)
+			_, _ = w.Write([]byte(answer))
+		}))
+		logged := new(bytes.Buffer)
+		c := newTestClient(t)
+		c.log = zerolog.New(logged)
+		err := c.doJSON(context.Background(), http.MethodGet, srv.URL+path, AuthNone, nil, nil)
+		srv.Close()
+		switch {
+		case err == nil || strings.Contains(err.Error(), path) || strings.Contains(err.Error(), answer):
+			t.Errorf("status %d: error %v, want neither the address nor the answer", status, err)
+		case status == http.StatusForbidden && !errors.Is(err, ErrForbidden):
+			t.Errorf("status 403: error %v is not ErrForbidden", err)
+		case status != http.StatusForbidden && !strings.Contains(err.Error(), strconv.Itoa(status)):
+			t.Errorf("status %d: error %v does not name the status", status, err)
+		case !strings.Contains(logged.String(), answer):
+			t.Errorf("status %d: the debug log %q lost the answer", status, logged.String())
+		}
 	}
 }

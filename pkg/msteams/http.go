@@ -136,7 +136,7 @@ func (c *Client) sendJSON(ctx context.Context, method, url string, auth AuthKind
 	case resp.StatusCode == http.StatusForbidden:
 		data, _ := io.ReadAll(io.LimitReader(resp.Body, 4096))
 		c.log.Debug().Str("method", method).Str("url", url).Bytes("body", data).Msg("Teams API: 403")
-		return nil, fmt.Errorf("%w: %s", ErrForbidden, data)
+		return nil, ErrForbidden
 	case resp.StatusCode == http.StatusNotFound:
 		c.log.Debug().Str("method", method).Str("url", url).Msg("Teams API: 404")
 		return nil, ErrNotFound

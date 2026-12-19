@@ -192,7 +192,7 @@ func TestStatusErrorKeepsItsText(t *testing.T) {
 		}))
 		err := newTestClient(t).doJSON(context.Background(), "GET", srv.URL+"/x", AuthNone, nil, nil)
 		srv.Close()
-		want := fmt.Sprintf(`msteams: GET %s/x: %d {"errorCode":"TaskCanceled"}`, srv.URL, status)
+		want := fmt.Sprintf("msteams: GET answered %d", status)
 		if err == nil || err.Error() != want || IsServerError(err) != (status >= 500) || IsServerError(fmt.Errorf("wrapped: %w", err)) != (status >= 500) {
 			t.Errorf("status %d: %v, server error %v", status, err, IsServerError(err))
 		}
