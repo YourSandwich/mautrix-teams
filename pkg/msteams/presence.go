@@ -210,12 +210,14 @@ func (c *Client) presenceAnswer(ctx context.Context, method, path string, body a
 	req.Header.Set("x-ms-endpoint-id", c.trouterEndpointID())
 	resp, err := c.http.Do(req)
 	if err != nil {
-		return nil, err
+		return nil, withoutURL(err)
 	}
 	defer resp.Body.Close()
 	if resp.StatusCode >= 300 {
 		data, _ := io.ReadAll(io.LimitReader(resp.Body, 1024))
-		return nil, fmt.Errorf("%d %s", resp.StatusCode, data)
+		c.log.Debug().Str("method", method).Str("path", path).Int("status", resp.StatusCode).Str("body", loggableBody(data)).
+			Msg("Teams presence: error")
+		return nil, &StatusError{Method: method, URL: path, Status: resp.StatusCode, Body: string(data)}
 	}
 	data, err := io.ReadAll(io.LimitReader(resp.Body, presenceAnswerMaxBytes+1))
 	if err != nil {

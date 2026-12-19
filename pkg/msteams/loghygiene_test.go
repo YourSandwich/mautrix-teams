@@ -157,6 +157,37 @@ func TestTranscriptErrorsNameNeitherTheAddressNorTheAnswer(t *testing.T) {
 	}
 }
 
+func TestPresenceErrorsNameNeitherTheAddressNorTheAnswer(t *testing.T) {
+	const answer = "private-answer-9a3d"
+	closed := httptest.NewServer(http.NotFoundHandler())
+	closed.Close()
+	for _, status := range []int{http.StatusBadRequest, http.StatusInternalServerError, 0} {
+		base := closed.URL
+		if status != 0 {
+			srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+				w.WriteHeader(status)
+				_, _ = w.Write([]byte(answer))
+			}))
+			defer srv.Close()
+			base = srv.URL
+		}
+		logged := new(bytes.Buffer)
+		c := newTestClient(t)
+		c.log = zerolog.New(logged)
+		c.presenceAuth = &Token{Value: "presence-value", ExpiresAt: time.Now().Add(time.Hour)}
+		c.presenceBase = base
+		_, err := c.GetPresence(context.Background(), []string{"8:orgid:00000000-0000-0000-0000-00000000000c"})
+		switch {
+		case err == nil || strings.Contains(err.Error(), "://") || strings.Contains(err.Error(), "getpresence") || strings.Contains(err.Error(), answer):
+			t.Errorf("status %d: error %v, want neither the address nor the answer", status, err)
+		case status > 0 && !strings.Contains(err.Error(), strconv.Itoa(status)):
+			t.Errorf("status %d: error %v does not name the status", status, err)
+		case status > 0 && !strings.Contains(logged.String(), answer):
+			t.Errorf("status %d: the debug log %q lost the answer", status, logged.String())
+		}
+	}
+}
+
 func TestBearerErrorsNameNeitherTheFileNorTheAnswer(t *testing.T) {
 	const name, answer = "private-name-4e1a.pdf", "private-answer-6d0c"
 	closed := httptest.NewServer(http.NotFoundHandler())
