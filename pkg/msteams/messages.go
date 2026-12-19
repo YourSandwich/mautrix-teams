@@ -925,10 +925,10 @@ func (c *Client) fetchSharedFileViaGraph(ctx context.Context, f SharedFile) ([]b
 	// must drop Authorization on that cross-host hop, which net/http does.
 	resp, err := c.http.Do(req)
 	if err != nil {
-		return nil, "", err
+		return nil, "", fmt.Errorf("graph shares: %w", withoutURL(err))
 	}
 	defer resp.Body.Close()
-	return readDownload(resp, "graph shares", maxDownloadSize)
+	return c.readDownload(resp, "graph shares", maxDownloadSize)
 }
 
 func (c *Client) fetchSharePointFile(ctx context.Context, f SharedFile) ([]byte, string, error) {
@@ -952,15 +952,15 @@ func (c *Client) fetchSharePointFile(ctx context.Context, f SharedFile) ([]byte,
 	req.Header.Set("User-Agent", c.cfg.UserAgent)
 	resp, err := c.http.Do(req)
 	if err != nil {
-		return nil, "", err
+		return nil, "", fmt.Errorf("sharepoint fetch: %w", withoutURL(err))
 	}
 	defer resp.Body.Close()
-	return readDownload(resp, "sharepoint fetch "+endpoint, maxDownloadSize)
+	return c.readDownload(resp, "sharepoint fetch", maxDownloadSize)
 }
 
 const maxDownloadSize = 256 << 20
 
-func readDownload(resp *http.Response, what string, limit int64) ([]byte, string, error) {
+func (c *Client) readDownload(resp *http.Response, what string, limit int64) ([]byte, string, error) {
 	switch {
 	case resp.StatusCode == http.StatusUnauthorized:
 		return nil, "", fmt.Errorf("%s: %w", what, ErrTokenExpired)
@@ -968,7 +968,9 @@ func readDownload(resp *http.Response, what string, limit int64) ([]byte, string
 		return nil, "", fmt.Errorf("%s: %w", what, ErrNotFound)
 	case resp.StatusCode >= 400:
 		body, _ := io.ReadAll(io.LimitReader(resp.Body, 1024))
-		return nil, "", fmt.Errorf("%s: %d %s", what, resp.StatusCode, string(body))
+		c.log.Debug().Str("what", what).Str("path", resp.Request.URL.Path).Int("status", resp.StatusCode).
+			Str("body", loggableBody(body)).Msg("A download was refused")
+		return nil, "", fmt.Errorf("%s: status %d", what, resp.StatusCode)
 	}
 	data, err := readAtMost(resp.Body, limit)
 	if err != nil {

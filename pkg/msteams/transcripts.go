@@ -99,7 +99,7 @@ func (c *Client) MeetingTranscript(ctx context.Context, threadID, callID string)
 func (c *Client) fetchTranscript(ctx context.Context, endpoint string) ([]byte, error) {
 	u, err := url.Parse(endpoint)
 	if err != nil {
-		return nil, err
+		return nil, withoutURL(err)
 	}
 	token, err := c.freshSharePointToken(ctx, u.Host)
 	if err != nil {
@@ -112,10 +112,10 @@ func (c *Client) fetchTranscript(ctx context.Context, endpoint string) ([]byte, 
 	req.Header.Set("Authorization", "Bearer "+token)
 	resp, err := c.http.Do(req)
 	if err != nil {
-		return nil, err
+		return nil, fmt.Errorf("transcript: %w", withoutURL(err))
 	}
 	defer resp.Body.Close()
-	vtt, _, err := readDownload(resp, "transcript", maxDownloadSize)
+	vtt, _, err := c.readDownload(resp, "transcript", maxDownloadSize)
 	return vtt, err
 }
 

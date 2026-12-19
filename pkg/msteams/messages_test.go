@@ -703,7 +703,7 @@ func TestDownloadsRefuseOversizedAndCutBodies(t *testing.T) {
 				return nil, err
 			}
 			defer resp.Body.Close()
-			data, _, err := readDownload(resp, "test", limit)
+			data, _, err := c.readDownload(resp, "test", limit)
 			return data, err
 		}},
 	} {

@@ -22,9 +22,11 @@ import (
 	"errors"
 	"net/http"
 	"net/http/httptest"
+	"net/url"
 	"strconv"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/rs/zerolog"
 )
@@ -88,6 +90,69 @@ func TestTeamsErrorsNameTheStatusNotTheAddressOrTheAnswer(t *testing.T) {
 			t.Errorf("status %d: error %v does not name the status", status, err)
 		case !strings.Contains(logged.String(), answer):
 			t.Errorf("status %d: the debug log %q lost the answer", status, logged.String())
+		}
+	}
+}
+
+func TestDownloadErrorsNameNeitherTheAddressNorTheAnswer(t *testing.T) {
+	const host, item, answer = "contoso-my.sharepoint.com", "private-item-5c2e", "private-answer-8f1d"
+	file := SharedFile{Name: "x.pdf", ItemID: item, FileURL: "https://" + host + "/personal/a_contoso_com/Documents/x.pdf",
+		ShareURL: "https://" + host + "/:b:/g/personal/a_contoso_com/private-share-3a1b"}
+	closed := httptest.NewServer(http.NotFoundHandler())
+	closed.Close()
+	for _, status := range []int{http.StatusBadRequest, http.StatusInternalServerError, 0} {
+		addr := closed.Listener.Addr().String()
+		if status != 0 {
+			srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+				w.WriteHeader(status)
+				_, _ = w.Write([]byte(answer))
+			}))
+			defer srv.Close()
+			addr = srv.Listener.Addr().String()
+		}
+		logged := new(bytes.Buffer)
+		c := newTestClient(t)
+		c.log = zerolog.New(logged)
+		c.http.Transport = roundTripFunc(func(r *http.Request) (*http.Response, error) {
+			r = r.Clone(r.Context())
+			r.URL.Scheme, r.URL.Host = "http", addr
+			return http.DefaultTransport.RoundTrip(r)
+		})
+		c.graphAuth = &Token{Value: "graph-value", ExpiresAt: time.Now().Add(time.Hour)}
+		c.sharePointAuth = map[string]*Token{host: {Value: "sharepoint-value", ExpiresAt: time.Now().Add(time.Hour)}}
+		_, _, err := c.FetchSharedFile(context.Background(), file)
+		switch {
+		case err == nil || strings.Contains(err.Error(), "://") || strings.Contains(err.Error(), "contoso") ||
+			strings.Contains(err.Error(), item) || strings.Contains(err.Error(), answer):
+			t.Errorf("status %d: error %v, want neither an address nor the answer", status, err)
+		case status > 0 && !strings.Contains(err.Error(), strconv.Itoa(status)):
+			t.Errorf("status %d: error %v does not name the status", status, err)
+		case status > 0 && !strings.Contains(logged.String(), answer):
+			t.Errorf("status %d: the debug log %q lost the answer", status, logged.String())
+		}
+	}
+}
+
+func TestTranscriptErrorsNameNeitherTheAddressNorTheAnswer(t *testing.T) {
+	const answer = "private-answer-0e4b"
+	refusing := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		w.WriteHeader(http.StatusInternalServerError)
+		_, _ = w.Write([]byte(answer))
+	}))
+	defer refusing.Close()
+	closed := httptest.NewServer(http.NotFoundHandler())
+	closed.Close()
+	for name, endpoint := range map[string]string{
+		"a malformed address": "https://private-host-1f2e/recap/%zz",
+		"a refusal":           refusing.URL + "/private-path-1f2e/content",
+		"no connection":       closed.URL + "/private-path-1f2e/content",
+	} {
+		c := newTestClient(t)
+		u, _ := url.Parse(strings.Replace(endpoint, "%zz", "", 1))
+		c.sharePointAuth = map[string]*Token{u.Host: {Value: "sharepoint-value", ExpiresAt: time.Now().Add(time.Hour)}}
+		_, err := c.fetchTranscript(context.Background(), endpoint)
+		if err == nil || strings.Contains(err.Error(), "://") || strings.Contains(err.Error(), "1f2e") || strings.Contains(err.Error(), answer) {
+			t.Errorf("%s: error %v, want neither the address nor the answer", name, err)
 		}
 	}
 }
