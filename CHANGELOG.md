@@ -6,6 +6,8 @@ Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+## [34.2] - 2026-12-19
+
 ### Added
 
 - An organisation's own emoji in a Teams message shows in Matrix as its
