@@ -126,7 +126,7 @@ func (t *TeamsClient) sendToTeams(ctx context.Context, msg *bridgev2.MatrixMessa
 	}
 	if replyPrefix != "" {
 		if opts.ContentType == "text" {
-			content = "<p>" + html.EscapeString(content) + "</p>"
+			content = htmlParagraph(html.EscapeString(content))
 			opts.ContentType = "html"
 		}
 		content = replyPrefix + content
@@ -486,7 +486,12 @@ func (t *TeamsClient) plainMentionsToTeams(ctx context.Context, text string, mxi
 		last = s.end
 	}
 	out.WriteString(html.EscapeString(text[last:]))
-	return "<p>" + strings.ReplaceAll(out.String(), "\n", "<br>") + "</p>", "html", mentions
+	return htmlParagraph(out.String()), "html", mentions
+}
+
+// htmlParagraph is text already escaped for HTML as one paragraph whose line breaks show.
+func htmlParagraph(escaped string) string {
+	return "<p>" + strings.ReplaceAll(escaped, "\n", "<br>") + "</p>"
 }
 
 // wholeWordAt finds the first place of name in text that no letter or digit touches and no earlier span holds.
@@ -526,7 +531,7 @@ func (t *TeamsClient) captionToTeams(ctx context.Context, content *event.Message
 	}
 	body, contentType, mentions := t.matrixContentToTeams(ctx, content)
 	if contentType == "text" {
-		body = "<p>" + html.EscapeString(body) + "</p>"
+		body = htmlParagraph(html.EscapeString(body))
 	}
 	return body, mentions
 }

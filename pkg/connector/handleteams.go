@@ -863,7 +863,7 @@ func withCards(plain, htmlBody, cardPlain, cardHTML string) (string, string) {
 		return cardPlain, cardHTML
 	}
 	if htmlBody == "" || htmlBody == plain {
-		htmlBody = "<p>" + strings.ReplaceAll(html.EscapeString(plain), "\n", "<br>") + "</p>"
+		htmlBody = htmlParagraph(html.EscapeString(plain))
 	}
 	return plain + "\n\n" + cardPlain, htmlBody + cardHTML
 }
