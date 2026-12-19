@@ -21,6 +21,7 @@ import (
 	"strings"
 	"testing"
 
+	xhtml "golang.org/x/net/html"
 	"maunium.net/go/mautrix/bridgev2"
 	"maunium.net/go/mautrix/bridgev2/database"
 	"maunium.net/go/mautrix/event"
@@ -88,6 +89,57 @@ func TestMultiLineReplyFromTeamsKeepsItsLineBreaks(t *testing.T) {
 	} {
 		data := &msteams.Message{ThreadID: "19:chat@thread.v2", MessageType: "RichText/Html", Content: quote + tc.text}
 		checkTwoLinesInMatrix(t, tc.name, data, "first line", "second line")
+	}
+}
+
+func TestMultiLinePlainTextFromTeamsKeepsItsLineBreaks(t *testing.T) {
+	data := &msteams.Message{ThreadID: "19:chat@thread.v2", MessageType: "Text", Content: "1 < 2 & first line\nsecond line"}
+	checkTwoLinesInMatrix(t, "plain text", data, "1 < 2 & first line", "second line")
+}
+
+func TestPlainTextFromTeamsArrivesAsTextNeverAsMarkup(t *testing.T) {
+	for _, text := range []string{
+		"1 < 2 > 0 & done",
+		"<b>x</b>",
+		`<a href="https://example.org/">y</a>`,
+		`<img src="https://example.org/a.png">`,
+	} {
+		data := &msteams.Message{ThreadID: "19:chat@thread.v2", MessageType: "Text", Content: text}
+		out, err := (&TeamsClient{}).convertIncomingMessage(context.Background(), nil, nil, data)
+		if err != nil || len(out.Parts) != 1 {
+			t.Fatalf("%q: %v, %+v", text, err, out)
+		}
+		got := out.Parts[0].Content
+		if got.Body != text {
+			t.Errorf("%q: the Matrix body is %q", text, got.Body)
+		}
+		if got.FormattedBody == "" {
+			continue
+		}
+		if shown, tags := htmlTextAndTags(got.FormattedBody); shown != text || slices.ContainsFunc(tags, func(tag string) bool { return tag != "p" && tag != "br" }) {
+			t.Errorf("%q: the Matrix formatted body %q shows %q with the tags %q", text, got.FormattedBody, shown, tags)
+		}
+	}
+}
+
+// htmlTextAndTags is the text HTML shows, a <br> as a newline, and the names of the tags it holds.
+func htmlTextAndTags(in string) (string, []string) {
+	tok := xhtml.NewTokenizer(strings.NewReader(in))
+	var text strings.Builder
+	var tags []string
+	for {
+		switch tok.Next() {
+		case xhtml.ErrorToken:
+			return text.String(), tags
+		case xhtml.TextToken:
+			text.Write(tok.Text())
+		case xhtml.StartTagToken, xhtml.EndTagToken, xhtml.SelfClosingTagToken:
+			name, _ := tok.TagName()
+			tags = append(tags, string(name))
+			if string(name) == "br" {
+				text.WriteByte('\n')
+			}
+		}
 	}
 }
 

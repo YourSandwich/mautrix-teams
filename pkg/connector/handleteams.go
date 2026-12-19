@@ -785,7 +785,12 @@ func (t *TeamsClient) convertIncomingMessage(
 	if isCallMessageType(data.MessageType) {
 		return t.callNotice(formatCallNotice(data, "")), nil
 	}
-	content := t.withCustomEmojiPictures(ctx, msteams.ReplaceInlineEmojis(data.Content))
+	content := data.Content
+	if data.MessageType == "Text" {
+		// A plain message is text, not markup: its "<" and "&" stay characters and its newlines line breaks.
+		content = htmlParagraph(html.EscapeString(content))
+	}
+	content = t.withCustomEmojiPictures(ctx, msteams.ReplaceInlineEmojis(content))
 	replyParent := msteams.ExtractReplyParent(content)
 	// Cards arrive under several message types, so the content decides, not data.MessageType.
 	if plain, cardHTML, ok := swiftCards(content); ok {
