@@ -148,6 +148,7 @@ func TestLiveMeetingInitiatorIsLoggedAtDebugOnly(t *testing.T) {
 // Teams, Matrix and LiveKit drive.
 var callLogFieldsAtDebug = []struct{ file, key string }{
 	{"rtcroster.go", "participant"},
+	{"rtchand.go", "participant"},
 }
 
 func TestCallLogFieldsStayAtDebug(t *testing.T) {
