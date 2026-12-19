@@ -110,6 +110,23 @@ func TestFileWarningsNameNoFile(t *testing.T) {
 	}
 }
 
+func TestNetworkIconUploadLineHoldsNoAddress(t *testing.T) {
+	n8FreshIconCache(t)
+	logged := new(bytes.Buffer)
+	tc := &TeamsConnector{br: &bridgev2.Bridge{Bot: &iconBot{}}}
+	tc.uploadNetworkIcon(zerolog.New(logged).WithContext(context.Background()))
+	told := false
+	for _, raw := range linesAboveDebug(t, logged) {
+		told = told || strings.Contains(raw, "Network icon uploaded")
+		if strings.Contains(raw, "mxc://") {
+			t.Errorf("a line above debug holds the icon's address: %s", raw)
+		}
+	}
+	if !told {
+		t.Errorf("no line tells of the upload in %q", logged.String())
+	}
+}
+
 func TestAttachmentFetchFailureWarnsWithoutItsAddress(t *testing.T) {
 	const object = "0-weu-d1-feedfacefeedfacefeedfacefeedface"
 	body := `<p><img itemtype="http://schema.skype.com/AMSImage" src="https://eu-api.asm.skype.com/v1/objects/` + object + `/views/imgo" alt="pasted"></p>`
