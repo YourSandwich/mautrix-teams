@@ -117,6 +117,29 @@ func TestAudioLegNamesCandidateTypesWithoutAddresses(t *testing.T) {
 	}
 }
 
+func TestFailedConnectNamesCandidateTypesWithoutAddresses(t *testing.T) {
+	cfg := Config{includeLoopback: true}
+	caller, err := NewAudioLeg(context.Background(), cfg)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer caller.Close()
+	callee, err := NewAudioLeg(context.Background(), cfg)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer callee.Close()
+	canceled, cancel := context.WithCancel(context.Background())
+	cancel()
+	err = caller.Connect(canceled, callee.SDP(), true)
+	if err == nil {
+		t.Fatal("connected with a canceled context")
+	}
+	if !strings.Contains(err.Error(), "ours: host") || strings.Contains(err.Error(), "127.0.0.1") {
+		t.Errorf("the ice error names an address or no candidate type")
+	}
+}
+
 func TestAudioLegDoneClosesWithLeg(t *testing.T) {
 	leg, err := NewAudioLeg(context.Background(), Config{})
 	if err != nil {

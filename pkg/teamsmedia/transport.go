@@ -192,7 +192,7 @@ func (t *transport) connect(ctx context.Context, remote remoteTransport, control
 	}
 	conn, err := dial(ctx, remote.ufrag, remote.pwd)
 	if err != nil {
-		return fmt.Errorf("ice (ours: %s; theirs: %s): %w", describeCandidates(t.local.candidates, true), describeCandidates(remote.candidates, true), err)
+		return fmt.Errorf("ice (ours: %s; theirs: %s): %w", describeCandidates(t.local.candidates, false), describeCandidates(remote.candidates, false), err)
 	}
 	if remote.dtls() {
 		t.conn, t.remote = conn, remote

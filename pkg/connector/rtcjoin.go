@@ -298,6 +298,7 @@ func (t *TeamsClient) connectBridgedCall(live *liveCall, bc *bridgedCall) (*mste
 	connectCtx, cancel := context.WithTimeout(ctx, 15*time.Second)
 	defer cancel()
 	if err := leg.Connect(connectCtx, remote, controlling); err != nil {
+		zerolog.Ctx(ctx).Debug().Str("candidates", leg.Candidates()).Strs("remote", teamsmedia.Describe(remote)).Msg("The call's media did not connect")
 		return nil, fmt.Errorf("connect meeting media: %w", err)
 	}
 	zerolog.Ctx(ctx).Debug().Strs("remote", teamsmedia.Describe(remote)).Str("codec", leg.Codec()).Msg("Teams's side of the call's media")
