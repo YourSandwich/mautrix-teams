@@ -67,14 +67,14 @@ func Join(ctx context.Context, cli Client, roomID id.RoomID, userID id.UserID, d
 		deviceID:  deviceID,
 		transport: transport,
 		created:   time.Now(),
-		log:       zerolog.Ctx(ctx).With().Stringer("room_id", roomID).Stringer("member", userID).Logger(),
+		log:       zerolog.Ctx(ctx).With().Stringer("room_id", roomID).Logger(),
 		stop:      make(chan struct{}),
 		done:      make(chan struct{}),
 	}
 	stateKey := StateKey(userID, deviceID)
 	delayed, err := cli.SendStateEvent(ctx, roomID, MemberEvent, stateKey, map[string]any{}, mautrix.ReqSendEvent{UnstableDelay: leaveDelay})
 	if err != nil {
-		m.log.Warn().Err(err).Msg("Homeserver refused a delayed leave; a crash would leave the membership until it expires")
+		m.warn(err, "Homeserver refused a delayed leave; a crash would leave the membership until it expires")
 	} else {
 		m.delayID = delayed.UnstableDelayID
 	}
@@ -104,13 +104,13 @@ func (m *Member) keepAlive() {
 				continue
 			}
 			if _, err := m.cli.UpdateDelayedEvent(context.Background(), &mautrix.ReqUpdateDelayedEvent{DelayID: m.delayID, Action: event.DelayActionRestart}); err != nil {
-				m.log.Warn().Err(err).Msg("Failed to restart the delayed leave")
+				m.warn(err, "Failed to restart the delayed leave")
 			}
 		case <-refresh.C:
 			renewals++
 			content := memberContent(m.userID, m.deviceID, m.transport, m.created, membershipLifetime*time.Duration(renewals))
 			if _, err := m.cli.SendStateEvent(context.Background(), m.roomID, MemberEvent, StateKey(m.userID, m.deviceID), content); err != nil {
-				m.log.Warn().Err(err).Msg("Failed to renew the call membership")
+				m.warn(err, "Failed to renew the call membership")
 			}
 		}
 	}
@@ -138,6 +138,12 @@ func (m *Member) cancelDelayedLeave(ctx context.Context) {
 		return
 	}
 	if _, err := m.cli.UpdateDelayedEvent(ctx, &mautrix.ReqUpdateDelayedEvent{DelayID: m.delayID, Action: event.DelayActionCancel}); err != nil {
-		m.log.Warn().Err(err).Msg("Failed to cancel the delayed leave")
+		m.warn(err, "Failed to cancel the delayed leave")
 	}
+}
+
+// warn logs a failure without the member's user id, which a debug line with the same message names.
+func (m *Member) warn(err error, msg string) {
+	m.log.Warn().Err(err).Msg(msg)
+	m.log.Debug().Stringer("member", m.userID).Msg(msg)
 }

@@ -16,6 +16,7 @@
 package matrixrtc
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"io"
@@ -27,6 +28,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/rs/zerolog"
 	"maunium.net/go/mautrix"
 	"maunium.net/go/mautrix/event"
 )
@@ -164,6 +166,30 @@ func TestJoinWithoutDelayedEvents(t *testing.T) {
 	defer f.mu.Unlock()
 	if n := len(f.requests); n != 3 || !strings.HasPrefix(f.requests[2], "PUT ") || len(f.bodies[2]) != 0 {
 		t.Errorf("requests %v, last body %v", f.requests, f.bodies[n-1])
+	}
+}
+
+func TestMemberWarningNamesTheMemberAtDebugOnly(t *testing.T) {
+	for _, tc := range []struct {
+		level  zerolog.Level
+		wantID bool
+	}{{zerolog.InfoLevel, false}, {zerolog.DebugLevel, true}} {
+		var out bytes.Buffer
+		ctx := zerolog.New(&out).Level(tc.level).WithContext(context.Background())
+		m, err := Join(ctx, newTestClient(t, &fakeHomeserver{}), "!room:hs", "@ghost:hs", "TEAMSCALL", Transport{Type: "livekit", ServiceURL: "https://hs/"})
+		if err != nil {
+			t.Fatal(err)
+		}
+		_ = m.Leave(context.Background())
+		if !strings.Contains(out.String(), `"level":"warn"`) || !strings.Contains(out.String(), "Homeserver refused a delayed leave") {
+			t.Errorf("%s: no warning for the refused delayed leave: %s", tc.level, out.String())
+		}
+		if strings.Contains(out.String(), `"member":"@ghost:hs"`) != tc.wantID {
+			t.Errorf("%s: the member field in the log is %v, want %v: %s", tc.level, !tc.wantID, tc.wantID, out.String())
+		}
+		if !tc.wantID && strings.Contains(out.String(), "@ghost:hs") {
+			t.Errorf("%s: the member's id is in the log: %s", tc.level, out.String())
+		}
 	}
 }
 
