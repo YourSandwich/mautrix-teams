@@ -200,8 +200,7 @@ Versioning](https://semver.org/spec/v2.0.0.html).
   answer's first 512 bytes go to the debug log only.
 - A message or edit sent from Matrix is now recognised as the bridge's own even
   when Teams echoes it back before answering the send; such an early echo used
-  to be taken as a new message or edit from Teams. A send or edit that fails is
-  no longer counted as the bridge's own.
+  to be taken as a new message or edit from Teams.
 
 ### Security
 
@@ -224,7 +223,7 @@ Versioning](https://semver.org/spec/v2.0.0.html).
   redirect is followed only to such an address (at most ten, as before). Any
   other address, such as http:// or one without a host, is refused and the
   bridge does not connect to the LiveKit room. Errors from that request no
-  longer name the service's address in the log.
+  longer carry the service's URL.
 
 ### Known limits
 
