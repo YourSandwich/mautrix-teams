@@ -22,7 +22,6 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"io"
 	"net"
 	"net/http"
 	"net/url"
@@ -66,14 +65,16 @@ func (e *tokenRequestError) Error() string { return "post sfu/get: " + e.class }
 
 func (e *tokenRequestError) Unwrap() error { return e.cause }
 
-// requestFailure gives client.Do's error its class and logs the class and the cause's type, never the cause's text.
+// requestFailure gives a failed post or answer read its class and logs the class and the cause's type, never its text.
 func requestFailure(ctx context.Context, err error) error {
 	var (
-		certErr *tls.CertificateVerificationError
-		dnsErr  *net.DNSError
-		netErr  net.Error
-		opErr   *net.OpError
-		urlErr  *url.Error
+		certErr   *tls.CertificateVerificationError
+		dnsErr    *net.DNSError
+		netErr    net.Error
+		opErr     *net.OpError
+		syntaxErr *json.SyntaxError
+		typeErr   *json.UnmarshalTypeError
+		urlErr    *url.Error
 	)
 	class := "the request to the service failed"
 	switch {
@@ -89,6 +90,8 @@ func requestFailure(ctx context.Context, err error) error {
 		class = "the request timed out"
 	case errors.As(err, &opErr):
 		class = "the connection to the service failed"
+	case errors.As(err, &syntaxErr) || errors.As(err, &typeErr):
+		class = "the service's answer is not the expected JSON"
 	}
 	cause := err
 	if errors.As(err, &urlErr) {
@@ -125,15 +128,14 @@ func LiveKitToken(ctx context.Context, client *http.Client, transport Transport,
 	}
 	defer resp.Body.Close()
 	if resp.StatusCode >= 400 {
-		data, _ := io.ReadAll(io.LimitReader(resp.Body, 1024))
-		return "", "", fmt.Errorf("sfu/get: %d %s", resp.StatusCode, data)
+		return "", "", &tokenRequestError{class: fmt.Sprintf("the service answered %d", resp.StatusCode)}
 	}
 	var out struct {
 		URL string `json:"url"`
 		JWT string `json:"jwt"`
 	}
 	if err := json.NewDecoder(resp.Body).Decode(&out); err != nil {
-		return "", "", fmt.Errorf("decode sfu/get: %w", err)
+		return "", "", requestFailure(ctx, err)
 	}
 	if out.URL == "" || out.JWT == "" {
 		return "", "", fmt.Errorf("sfu/get returned no url or token")
