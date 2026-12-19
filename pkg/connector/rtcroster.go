@@ -290,7 +290,8 @@ func (t *TeamsClient) syncCallMembers(bc *bridgedCall, roster []msteams.Particip
 			var err error
 			if m, err = t.joinCallMember(bc, p.MRI); err != nil {
 				if bc.ctx.Err() == nil {
-					zerolog.Ctx(bc.ctx).Warn().Err(err).Str("participant", p.MRI).Msg("Failed to show a Teams participant in the call")
+					zerolog.Ctx(bc.ctx).Warn().Err(err).Msg("Failed to show a Teams participant in the call")
+					zerolog.Ctx(bc.ctx).Debug().Str("participant", p.MRI).Msg("The Teams participant not shown in the call")
 				}
 				continue
 			}

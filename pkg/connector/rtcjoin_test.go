@@ -18,7 +18,11 @@ package connector
 import (
 	"bytes"
 	"context"
+	"go/ast"
+	"go/parser"
+	"go/token"
 	"slices"
+	"strconv"
 	"strings"
 	"testing"
 
@@ -135,6 +139,65 @@ func TestLiveMeetingInitiatorIsLoggedAtDebugOnly(t *testing.T) {
 		}
 		if strings.Contains(out.String(), "00000000000a") != tc.wantID {
 			t.Errorf("%s: the initiator's id in the log is %v, want %v: %s", tc.level, !tc.wantID, tc.wantID, out.String())
+		}
+	}
+}
+
+// callLogFieldsAtDebug names, by file, the log fields of the call code that carry a person's id or a media address,
+// each allowed on debug lines only. Its test reads the source, since these lines sit in call paths that only a live
+// Teams, Matrix and LiveKit drive.
+var callLogFieldsAtDebug = []struct{ file, key string }{
+	{"rtcroster.go", "participant"},
+}
+
+func TestCallLogFieldsStayAtDebug(t *testing.T) {
+	for _, f := range callLogFieldsAtDebug {
+		for _, pos := range fieldsAboveDebug(t, f.file, f.key) {
+			t.Errorf("%s: field %q is logged above debug", pos, f.key)
+		}
+	}
+}
+
+// fieldsAboveDebug finds key as the first argument of a call whose chain holds no Debug or Trace event, a With
+// context included, since a logger's fields reach every level.
+func fieldsAboveDebug(t *testing.T, file, key string) []token.Position {
+	t.Helper()
+	fset := token.NewFileSet()
+	parsed, err := parser.ParseFile(fset, file, nil, 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var found []token.Position
+	ast.Inspect(parsed, func(n ast.Node) bool {
+		if call, ok := n.(*ast.CallExpr); ok && len(call.Args) > 0 && isStringLit(call.Args[0], key) && !atDebug(call) {
+			found = append(found, fset.Position(call.Pos()))
+		}
+		return true
+	})
+	return found
+}
+
+func isStringLit(expr ast.Expr, s string) bool {
+	lit, ok := expr.(*ast.BasicLit)
+	if !ok || lit.Kind != token.STRING {
+		return false
+	}
+	v, err := strconv.Unquote(lit.Value)
+	return err == nil && v == s
+}
+
+// atDebug reports whether a Debug or Trace event starts the method chain that call is a link of.
+func atDebug(call *ast.CallExpr) bool {
+	for {
+		sel, ok := call.Fun.(*ast.SelectorExpr)
+		if !ok {
+			return false
+		}
+		if sel.Sel.Name == "Debug" || sel.Sel.Name == "Trace" {
+			return true
+		}
+		if call, ok = sel.X.(*ast.CallExpr); !ok {
+			return false
 		}
 	}
 }
