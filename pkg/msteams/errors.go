@@ -18,6 +18,7 @@ package msteams
 import (
 	"errors"
 	"fmt"
+	"net/url"
 )
 
 var (
@@ -53,6 +54,16 @@ type StatusError struct {
 
 func (e *StatusError) Error() string {
 	return fmt.Sprintf("msteams: %s answered %d", e.Method, e.Status)
+}
+
+// withoutURL is a request's transport error without the address *url.Error writes into its text; what failed stays
+// wrapped for errors.Is and errors.As.
+func withoutURL(err error) error {
+	var ue *url.Error
+	if errors.As(err, &ue) {
+		return fmt.Errorf("%s: %w", ue.Op, ue.Err)
+	}
+	return err
 }
 
 func IsServerError(err error) bool {

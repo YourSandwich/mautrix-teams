@@ -753,11 +753,11 @@ func (c *Client) fetchAMS(ctx context.Context, attachmentURL, skype string, limi
 	req.Header.Set("User-Agent", c.cfg.UserAgent)
 	resp, err := c.http.Do(req)
 	if err != nil {
-		return nil, "", err
+		return nil, "", fmt.Errorf("ams fetch: %w", withoutURL(err))
 	}
 	defer resp.Body.Close()
 	if resp.StatusCode == http.StatusUnauthorized && authed {
-		return nil, "", fmt.Errorf("ams fetch %s: %w", attachmentURL, ErrTokenExpired)
+		return nil, "", fmt.Errorf("ams fetch: %w", ErrTokenExpired)
 	}
 	if resp.StatusCode == http.StatusNotFound {
 		return nil, "", ErrNotFound
@@ -765,7 +765,7 @@ func (c *Client) fetchAMS(ctx context.Context, attachmentURL, skype string, limi
 	if resp.StatusCode >= 400 {
 		body, _ := io.ReadAll(io.LimitReader(resp.Body, maxLoggedBodyBytes))
 		c.log.Debug().Int("status", resp.StatusCode).Str("body", loggableBody(body)).Msg("AMS refused a fetch")
-		return nil, "", fmt.Errorf("ams fetch %s: status %d", attachmentURL, resp.StatusCode)
+		return nil, "", fmt.Errorf("ams fetch: status %d", resp.StatusCode)
 	}
 	data, err := readAtMost(resp.Body, limit)
 	if err != nil {

@@ -1126,7 +1126,8 @@ func (t *TeamsClient) convertAttachments(
 	for _, att := range atts {
 		data, ctype, err := t.fetchAttachmentPreferOriginal(ctx, att)
 		if err != nil {
-			log.Warn().Err(err).Str("url", att.URL).Msg("Failed to fetch Teams attachment")
+			log.Warn().Err(err).Msg("Failed to fetch Teams attachment")
+			log.Debug().Str("url", att.URL).Msg("The Teams attachment that failed")
 			out = append(out, &bridgev2.ConvertedMessagePart{
 				Type: event.EventMessage,
 				Content: &event.MessageEventContent{
