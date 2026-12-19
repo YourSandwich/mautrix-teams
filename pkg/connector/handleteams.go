@@ -410,7 +410,8 @@ func (t *TeamsClient) convertSharedFiles(
 		}
 		data, ctype, err := t.Client.FetchSharedFile(ctx, f)
 		if err != nil {
-			log.Warn().Err(err).Str("name", f.Name).Msg("SharePoint download failed; falling back to link")
+			log.Warn().Err(err).Msg("SharePoint download failed; falling back to link")
+			log.Debug().Str("name", f.Name).Msg("The shared file that failed")
 			out = append(out, sharedFileLinkPart(f))
 			continue
 		}
@@ -433,7 +434,8 @@ func (t *TeamsClient) convertSharedFiles(
 		filename := ensureFileExt(f.Name, ctype, msgType)
 		mxc, _, err := intent.UploadMedia(ctx, "", data, filename, ctype)
 		if err != nil {
-			log.Warn().Err(err).Str("name", filename).Msg("Matrix media upload failed; falling back to link")
+			log.Warn().Err(err).Msg("Matrix media upload failed; falling back to link")
+			log.Debug().Str("name", filename).Msg("The shared file that failed")
 			out = append(out, sharedFileLinkPart(f))
 			continue
 		}
@@ -1159,7 +1161,8 @@ func (t *TeamsClient) convertAttachments(
 		filename := ensureFileExt(att.AltText, ctype, msgType)
 		mxc, _, err := intent.UploadMedia(ctx, "", data, filename, ctype)
 		if err != nil {
-			log.Warn().Err(err).Str("name", filename).Msg("Matrix media upload failed")
+			log.Warn().Err(err).Msg("Matrix media upload failed")
+			log.Debug().Str("name", filename).Msg("The Teams attachment that failed")
 			continue
 		}
 		out = append(out, &bridgev2.ConvertedMessagePart{

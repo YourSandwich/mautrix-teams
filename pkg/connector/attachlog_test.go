@@ -19,12 +19,16 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"errors"
 	"net/http"
 	"net/http/httptest"
 	"strings"
 	"testing"
 
 	"github.com/rs/zerolog"
+	"maunium.net/go/mautrix/bridgev2"
+	"maunium.net/go/mautrix/event"
+	"maunium.net/go/mautrix/id"
 
 	"go.mau.fi/mautrix-teams/pkg/msteams"
 )
@@ -45,6 +49,65 @@ func linesAboveDebug(t *testing.T, logged *bytes.Buffer) []string {
 		}
 	}
 	return out
+}
+
+// refusingUploadBot refuses every media upload to Matrix.
+type refusingUploadBot struct{ bridgev2.MatrixAPI }
+
+func (refusingUploadBot) UploadMedia(context.Context, id.RoomID, []byte, string, string) (id.ContentURIString, *event.EncryptedFileInfo, error) {
+	return "", nil, errors.New("upload refused")
+}
+
+func TestFileWarningsNameNoFile(t *testing.T) {
+	const file, picture = "private-file-7a2c.pdf", "private-picture-3b9e"
+	shared := []msteams.SharedFile{{Name: file, ItemID: "item-1",
+		FileURL: "https://contoso-my.sharepoint.com/personal/a_contoso_com/Documents/Microsoft%20Teams%20Chat%20Files/" + file}}
+	pictureBody := `<p><img itemtype="http://schema.skype.com/AMSImage" src="https://eu-api.asm.skype.com/v1/objects/0-weu-d1-0a0b0c/views/imgo" alt="` +
+		picture + `"></p>`
+	for _, tc := range []struct {
+		name     string
+		download int
+		picture  bool
+		warning  string
+	}{
+		{"a refused download", http.StatusInternalServerError, false, "SharePoint download failed"},
+		{"a refused upload of a shared file", http.StatusOK, false, "Matrix media upload failed"},
+		{"a refused upload of a picture", http.StatusOK, true, "Matrix media upload failed"},
+	} {
+		srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			if strings.Contains(r.URL.Path, "/oauth2/") {
+				_, _ = w.Write([]byte(`{"access_token":"access-value","expires_in":3600,"token_type":"Bearer"}`))
+				return
+			}
+			w.Header().Set("Content-Type", "application/pdf")
+			w.WriteHeader(tc.download)
+		}))
+		teams, err := msteams.NewClient(msteams.ClientConfig{UserMRI: "8:orgid:00000000-0000-0000-0000-00000000000b", SkypeToken: "skype-value",
+			RefreshToken: "refresh-value", TenantID: "00000000-0000-0000-0000-0000000000aa", Transport: toFake{srv.Listener.Addr().String()},
+			Logger: zerolog.Nop()})
+		if err != nil {
+			t.Fatal(err)
+		}
+		logged := new(bytes.Buffer)
+		ctx, client := zerolog.New(logged).WithContext(context.Background()), &TeamsClient{Client: teams}
+		if tc.picture {
+			client.convertAttachments(ctx, refusingUploadBot{}, pictureBody)
+		} else {
+			client.convertSharedFiles(ctx, refusingUploadBot{}, shared)
+		}
+		_ = teams.Close()
+		srv.Close()
+		warned := false
+		for _, raw := range linesAboveDebug(t, logged) {
+			warned = warned || strings.Contains(raw, tc.warning)
+			if strings.Contains(raw, file) || strings.Contains(raw, picture) {
+				t.Errorf("%s: a line above debug names the file: %s", tc.name, raw)
+			}
+		}
+		if !warned {
+			t.Errorf("%s: no %q warning in %q", tc.name, tc.warning, logged.String())
+		}
+	}
 }
 
 func TestAttachmentFetchFailureWarnsWithoutItsAddress(t *testing.T) {
