@@ -46,8 +46,16 @@ func (b *iconBot) SetAvatarURL(_ context.Context, avatar id.ContentURIString) er
 	return nil
 }
 
-func TestNetworkIconUploadsOnceThenComesFromTheCache(t *testing.T) {
+// n8FreshIconCache points every icon cache folder at an empty one, so no icon
+// cached on the machine running the tests is read.
+func n8FreshIconCache(t *testing.T) {
 	t.Chdir(t.TempDir())
+	t.Setenv("XDG_CACHE_HOME", t.TempDir())
+	t.Setenv("TMPDIR", t.TempDir())
+}
+
+func TestNetworkIconUploadsOnceThenComesFromTheCache(t *testing.T) {
+	n8FreshIconCache(t)
 	for _, run := range []struct {
 		name    string
 		uploads int
@@ -77,7 +85,7 @@ func TestNetworkIconIsTheBotAvatarWhileTheKeyIsEmpty(t *testing.T) {
 
 // n8BotAvatars is every bot avatar the first start sets with appservice.bot.avatar at key.
 func n8BotAvatars(t *testing.T, key string) []id.ContentURIString {
-	t.Chdir(t.TempDir())
+	n8FreshIconCache(t)
 	cfg := &bridgeconfig.Config{AppService: bridgeconfig.AppserviceConfig{Bot: bridgeconfig.BotUserConfig{Avatar: key}}}
 	bot := &iconBot{}
 	tc := &TeamsConnector{br: &bridgev2.Bridge{Bot: bot, Matrix: &matrix.Connector{Config: cfg}}}
