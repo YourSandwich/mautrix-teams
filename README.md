@@ -18,11 +18,11 @@ One-to-one calls work too, including video and screen sharing, but are
 experimental. A couple of niche Teams-only features are not bridged yet (see
 the matrix below).
 
-![A Teams meeting in Element Call next to the Teams web client](docs/images/video-call.png)
+![Drawing of a Teams meeting in Element Call next to the Teams web client](docs/images/video-call.png)
 
-A Teams meeting in Element Call (left) and in the Teams web client (right):
-the screen shared from Element Call shows in Teams, and the Teams
-participant's camera shows in Element Call.
+A drawing of a Teams meeting in Element Call (left) and in the Teams web
+client (right): the screen shared from Element Call shows in Teams, and the
+Teams participant's camera shows in Element Call.
 
 ## Features
 
